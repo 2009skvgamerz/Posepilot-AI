@@ -3,8 +3,11 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.provider.Settings
+import android.view.Display
+import android.view.Surface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +102,8 @@ import com.example.R
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.CameraMode
 import com.example.domain.model.ModelStatus
+import com.example.domain.model.OverlayStyle
+import com.example.domain.model.OverlayTransform
 import com.example.domain.model.PoseDefinition
 import com.example.domain.photography.HorizonTracker
 import com.example.ui.components.AlignmentPill
@@ -143,6 +150,7 @@ fun CameraScreen(
     var showOverlaySheet by remember { mutableStateOf(false) }
     var showPosePicker by remember { mutableStateOf(false) }
     var showTimerSheet by remember { mutableStateOf(false) }
+    var bindAttempt by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(prefs, preselectedPose?.id) {
         viewModel.applyInitialPreferences(prefs, preselectedPose)
@@ -219,21 +227,45 @@ fun CameraScreen(
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            // PERFORMANCE uses SurfaceView (zero-copy overlay, lower latency/thermals).
+            // CameraX automatically falls back to TextureView on unsupported legacy drivers.
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
         }
     }
 
-    LaunchedEffect(state.useFrontCamera, prefs.imageQuality, hasCameraPermission) {
+    // Keep CameraX ImageCapture / ImageAnalysis rotation synced with DisplayManager.
+    DisposableEffect(context) {
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    val rot = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                    viewModel.cameraManager.updateTargetRotation(rot)
+                }
+            }
+        }
+        displayManager?.registerDisplayListener(listener, null)
+        onDispose {
+            displayManager?.unregisterDisplayListener(listener)
+        }
+    }
+
+    LaunchedEffect(state.useFrontCamera, prefs.imageQuality, hasCameraPermission, bindAttempt) {
         if (!hasCameraPermission) return@LaunchedEffect
+        viewModel.onCameraBindStarting()
         viewModel.cameraManager.bind(
             lifecycleOwner = lifecycleOwner,
             previewView = previewView,
             useFrontCamera = state.useFrontCamera,
             imageQuality = prefs.imageQuality,
             enableFlash = state.flashEnabled,
-            onCapabilities = { viewModel.setCapabilities(it) },
-            onFrameAnalyzed = { viewModel.onFrameAnalyzed(it) },
-            onError = { viewModel.setError(it) }
+            shouldAnalyzeFrame = viewModel::shouldAnalyzeFrame,
+            onCapabilities = viewModel::setCapabilities,
+            onFrameAnalyzed = viewModel::onFrameAnalyzed,
+            onLuminanceUpdated = viewModel::onLuminanceUpdated,
+            onError = viewModel::onCameraBindFailed
         )
     }
 
@@ -259,75 +291,36 @@ fun CameraScreen(
             }
         }
 
-        // 3. Reference Pose Overlay (draggable!) — only in Pose Coach / Self / Group modes
+        // 3. Reference Pose Overlay (draggable!) — isolated leaf collects liveState
         val activePose = state.activePose
         if (activePose != null && state.overlayTransform.visible && state.mode != CameraMode.PHOTOGRAPHER) {
-            val warningJoints = remember(state.matchResult) {
-                state.matchResult.unmatchedJoints.map { it.landmarkIndex }.toSet()
-            }
-            val matchedColor = if (state.matchResult.captureReady) AlignmentReady else MaterialTheme.colorScheme.primary
-            PoseFigureCanvas(
-                landmarks = activePose.landmarks,
-                style = state.overlayTransform.style,
-                color = matchedColor,
-                secondaryColor = Color.White,
+            ReferencePoseOverlayLayer(
+                viewModel = viewModel,
+                activePose = activePose,
                 transform = state.overlayTransform,
-                warningJoints = if (state.guidanceEnabled && state.modelStatus is ModelStatus.Ready) warningJoints else emptySet(),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            viewModel.updateOverlayTransform { t ->
-                                t.copy(
-                                    offsetX = (t.offsetX + dragAmount.x).coerceIn(-400f, 400f),
-                                    offsetY = (t.offsetY + dragAmount.y).coerceIn(-500f, 500f)
-                                )
-                            }
-                        }
-                    }
+                showWarnings = state.guidanceEnabled && state.modelStatus is ModelStatus.Ready
             )
         }
 
-        // 4. Live Detected Skeleton (subtle translucent feedback using CoordMapper for exact front-mirror parity)
-        if (state.guidanceEnabled && state.modelStatus is ModelStatus.Ready &&
-            state.liveLandmarks.size >= 33 && state.liveImageWidth > 0 && state.mode != CameraMode.GROUP
-        ) {
-            PoseFigureCanvas(
-                landmarks = state.liveLandmarks,
-                style = com.example.domain.model.OverlayStyle.SKELETON,
-                color = Color.White.copy(alpha = 0.55f),
-                secondaryColor = AlignmentReady,
-                isLiveMapped = true,
-                imageWidth = state.liveImageWidth,
-                imageHeight = state.liveImageHeight,
-                isFrontCamera = state.useFrontCamera,
-                modifier = Modifier.fillMaxSize()
+        // 4. Live Detected Skeleton — isolated leaf collects liveState
+        if (state.guidanceEnabled && state.modelStatus is ModelStatus.Ready && state.mode != CameraMode.GROUP) {
+            LiveSkeletonOverlayLayer(
+                viewModel = viewModel,
+                isFrontCamera = state.useFrontCamera
             )
         }
 
-        // 5. Photographer Assistant HUD (Horizon Level + Subject Framing Box)
+        // 5. Photographer Assistant HUD — isolated leaf collects liveState
         if (state.mode == CameraMode.PHOTOGRAPHER) {
-            PhotographerOverlay(metrics = state.composition)
+            PhotographerOverlayLayer(viewModel = viewModel)
         }
 
-        // 6. Experimental Group Mode Bounding Boxes
-        if (state.mode == CameraMode.GROUP && state.multiPerson.boxes.isNotEmpty()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                state.multiPerson.boxes.forEach { box ->
-                    val left = if (state.useFrontCamera) (1f - box.right) * size.width else box.left * size.width
-                    val right = if (state.useFrontCamera) (1f - box.left) * size.width else box.right * size.width
-                    val top = box.top * size.height
-                    val bottom = box.bottom * size.height
-                    val edgeWarn = box.left < 0.03f || box.right > 0.97f || box.top < 0.03f || box.bottom > 0.97f
-                    drawRect(
-                        color = if (edgeWarn) AlignmentAlmost else AlignmentReady,
-                        topLeft = Offset(left, top),
-                        size = Size((right - left).coerceAtLeast(10f), (bottom - top).coerceAtLeast(10f)),
-                        style = Stroke(width = 4f)
-                    )
-                }
-            }
+        // 6. Experimental Group Mode Bounding Boxes — isolated leaf collects liveState
+        if (state.mode == CameraMode.GROUP) {
+            GroupBoxesOverlayLayer(
+                viewModel = viewModel,
+                isFrontCamera = state.useFrontCamera
+            )
         }
 
         // 7. Top Floating Control Bar
@@ -419,54 +412,14 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                when {
-                    state.modelStatus is ModelStatus.Unavailable -> {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = AlignmentWarning.copy(alpha = 0.85f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text(
-                                    text = "Live AI unavailable — manual mode active",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                    state.mode == CameraMode.GROUP -> {
-                        Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
-                            Text(
-                                text = "Experimental • ${state.multiPerson.detectedCount}/${state.multiPerson.expectedCount} in frame",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                    state.mode == CameraMode.PHOTOGRAPHER -> {
-                        Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
-                            Text(
-                                text = "${if (state.composition.isHorizonLevel) "Level" else "${state.composition.horizonRollDeg}°"} • ${state.composition.brightnessStatus}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (state.composition.isHorizonLevel) AlignmentReady else AlignmentAlmost,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                    state.guidanceEnabled && state.activePose != null -> {
-                        AlignmentPill(
-                            stage = state.matchResult.stage,
-                            percent = state.matchResult.alignmentPercent,
-                            showPercent = prefs.showAlignmentPercent
-                        )
-                    }
-                }
+                CameraLiveStatusBadge(
+                    viewModel = viewModel,
+                    mode = state.mode,
+                    modelStatus = state.modelStatus,
+                    guidanceEnabled = state.guidanceEnabled,
+                    hasActivePose = state.activePose != null,
+                    showAlignmentPercent = prefs.showAlignmentPercent
+                )
             }
 
             if (state.isThermallyThrottled) {
@@ -516,24 +469,12 @@ fun CameraScreen(
                     )
                 }
             }
-        } else if (state.autoCaptureArmed) {
-            Box(
-                modifier = Modifier.align(Alignment.Center),
-                contentAlignment = Alignment.Center
-            ) {
-                ReadinessRing(
-                    progress = state.autoCaptureProgress,
-                    color = AlignmentReady,
-                    strokeWidth = 8.dp,
-                    modifier = Modifier.size(132.dp)
-                )
-                Text(
-                    text = "Hold!",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    modifier = Modifier.clickable { viewModel.cancelAutoOrTimer() }
-                )
-            }
+        } else {
+            AutoCaptureRingLayer(
+                viewModel = viewModel,
+                onCancel = viewModel::cancelAutoOrTimer,
+                modifier = Modifier.align(Alignment.Center)
+            )
         }
 
         // 9. Bottom Coaching Banner + Camera Control Deck
@@ -546,8 +487,55 @@ fun CameraScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Camera Unavailable Recovery Card (Retry + Lens Fallback)
+            AnimatedVisibility(visible = state.cameraBindError != null, enter = fadeIn(), exit = fadeOut()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, AlignmentWarning.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = state.cameraBindError ?: "Camera is temporarily unavailable.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { bindAttempt++ },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("camera_retry_button")
+                            ) {
+                                Text("Retry")
+                            }
+                            if (state.capabilities.hasFrontCamera && state.capabilities.hasRearCamera) {
+                                OutlinedButton(
+                                    onClick = { viewModel.switchCamera() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("camera_fallback_lens_button")
+                                ) {
+                                    Text("Switch Lens", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Error or Toast Feedback
-            AnimatedVisibility(visible = state.errorBanner != null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = state.errorBanner != null && state.cameraBindError == null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = AlignmentWarning.copy(alpha = 0.90f),
@@ -564,6 +552,18 @@ fun CameraScreen(
                             color = Color.White,
                             modifier = Modifier.weight(1f)
                         )
+                        if (state.lowStorageWarning) {
+                            OutlinedButton(
+                                onClick = onOpenGallery,
+                                border = BorderStroke(1.dp, Color.White),
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("camera_low_storage_gallery_button")
+                            ) {
+                                Text("Gallery", color = Color.White)
+                            }
+                        }
                         IconButton(onClick = { viewModel.dismissError() }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = Color.White)
                         }
@@ -585,30 +585,15 @@ fun CameraScreen(
                 }
             }
 
-            // Calm single-instruction coaching card
+            // Calm single-instruction coaching card — isolated leaf collects liveState
             if (state.guidanceEnabled) {
-                val cue = when (state.mode) {
-                    CameraMode.PHOTOGRAPHER -> state.composition.primaryTip
-                    CameraMode.GROUP -> state.multiPerson.statusMessage
-                    else -> state.coachInstruction
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Black.copy(alpha = 0.68f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = cue,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
-                }
+                CoachingCueBanner(viewModel = viewModel, mode = state.mode)
             }
 
             // Secondary toggles bar
+            val poseShortLabel = remember(state.activePose?.id) {
+                state.activePose?.name?.substringBefore(" ") ?: "Pose"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -616,7 +601,7 @@ fun CameraScreen(
             ) {
                 QuickCameraToggle(
                     icon = Icons.Rounded.Layers,
-                    label = state.activePose?.name?.split(" ")?.firstOrNull() ?: "Pose",
+                    label = poseShortLabel,
                     active = state.activePose != null,
                     onClick = { showPosePicker = true },
                     tag = "camera_pose_picker_button"
@@ -681,26 +666,15 @@ fun CameraScreen(
                     }
                 }
 
-                // Large Tactile Shutter Button
-                val shutterBorder = if (state.matchResult.captureReady) AlignmentReady else Color.White
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(80.dp)
-                        .clip(CircleShape)
-                        .border(4.dp, shutterBorder, CircleShape)
-                        .padding(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (state.isCapturing) MaterialTheme.colorScheme.primary
-                            else Color.White
-                        )
-                        .clickable(enabled = !state.isCapturing) {
-                            if (state.activeCountdown != null) viewModel.cancelAutoOrTimer()
-                            else viewModel.triggerShutter()
-                        }
-                        .testTag("camera_shutter_button")
-                ) {}
+                // Large Tactile Shutter Button — isolated leaf collects liveState only for ready border
+                ShutterButtonWithLiveBorder(
+                    viewModel = viewModel,
+                    isCapturing = state.isCapturing,
+                    isCameraReady = state.cameraReady,
+                    hasActiveCountdown = state.activeCountdown != null,
+                    onCancel = viewModel::cancelAutoOrTimer,
+                    onTrigger = viewModel::triggerShutter
+                )
 
                 // Front / Rear Switch
                 Surface(
@@ -755,6 +729,245 @@ fun CameraScreen(
             onDismiss = { showTimerSheet = false }
         )
     }
+}
+
+@Composable
+private fun ReferencePoseOverlayLayer(
+    viewModel: CameraViewModel,
+    activePose: PoseDefinition,
+    transform: OverlayTransform,
+    showWarnings: Boolean
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    val matchedColor = if (live.matchResult.captureReady) AlignmentReady else MaterialTheme.colorScheme.primary
+    PoseFigureCanvas(
+        landmarks = activePose.landmarks,
+        style = transform.style,
+        color = matchedColor,
+        secondaryColor = Color.White,
+        transform = transform,
+        warningJoints = if (showWarnings) live.warningJointIndices else emptySet(),
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    viewModel.updateOverlayTransform { t ->
+                        t.copy(
+                            offsetX = (t.offsetX + dragAmount.x).coerceIn(-400f, 400f),
+                            offsetY = (t.offsetY + dragAmount.y).coerceIn(-500f, 500f)
+                        )
+                    }
+                }
+            }
+    )
+}
+
+@Composable
+private fun LiveSkeletonOverlayLayer(
+    viewModel: CameraViewModel,
+    isFrontCamera: Boolean
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    if (live.liveLandmarks.size >= 33 && live.liveImageWidth > 0) {
+        PoseFigureCanvas(
+            landmarks = live.liveLandmarks,
+            style = OverlayStyle.SKELETON,
+            color = Color.White.copy(alpha = 0.55f),
+            secondaryColor = AlignmentReady,
+            isLiveMapped = true,
+            imageWidth = live.liveImageWidth,
+            imageHeight = live.liveImageHeight,
+            isFrontCamera = isFrontCamera,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+private fun PhotographerOverlayLayer(viewModel: CameraViewModel) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    PhotographerOverlay(metrics = live.composition)
+}
+
+@Composable
+private fun GroupBoxesOverlayLayer(
+    viewModel: CameraViewModel,
+    isFrontCamera: Boolean
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    val boxes = live.multiPerson.boxes
+    if (boxes.isEmpty()) return
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        boxes.forEach { box ->
+            val left = if (isFrontCamera) (1f - box.right) * size.width else box.left * size.width
+            val right = if (isFrontCamera) (1f - box.left) * size.width else box.right * size.width
+            val top = box.top * size.height
+            val bottom = box.bottom * size.height
+            val edgeWarn = box.left < 0.03f || box.right > 0.97f || box.top < 0.03f || box.bottom > 0.97f
+            drawRect(
+                color = if (edgeWarn) AlignmentAlmost else AlignmentReady,
+                topLeft = Offset(left, top),
+                size = Size((right - left).coerceAtLeast(10f), (bottom - top).coerceAtLeast(10f)),
+                style = Stroke(width = 4f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CameraLiveStatusBadge(
+    viewModel: CameraViewModel,
+    mode: CameraMode,
+    modelStatus: ModelStatus,
+    guidanceEnabled: Boolean,
+    hasActivePose: Boolean,
+    showAlignmentPercent: Boolean
+) {
+    if (modelStatus is ModelStatus.Unavailable) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = AlignmentWarning.copy(alpha = 0.85f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(
+                    text = "Live AI unavailable — manual mode active",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+        }
+        return
+    }
+
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    when {
+        mode == CameraMode.GROUP -> {
+            Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
+                Text(
+                    text = "Experimental • ${live.multiPerson.detectedCount}/${live.multiPerson.expectedCount} in frame",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+        mode == CameraMode.PHOTOGRAPHER -> {
+            Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
+                Text(
+                    text = "${if (live.composition.isHorizonLevel) "Level" else "${live.composition.horizonRollDeg}°"} • ${live.composition.brightnessStatus}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (live.composition.isHorizonLevel) AlignmentReady else AlignmentAlmost,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+        guidanceEnabled && hasActivePose -> {
+            AlignmentPill(
+                stage = live.matchResult.stage,
+                percent = live.matchResult.alignmentPercent,
+                showPercent = showAlignmentPercent
+            )
+        }
+    }
+}
+
+@Composable
+private fun AutoCaptureRingLayer(
+    viewModel: CameraViewModel,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    if (!live.autoCaptureArmed) return
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        ReadinessRing(
+            progress = live.autoCaptureProgress,
+            color = AlignmentReady,
+            strokeWidth = 8.dp,
+            modifier = Modifier.size(132.dp)
+        )
+        Text(
+            text = "Hold!",
+            style = MaterialTheme.typography.headlineSmall,
+            color = Color.White,
+            modifier = Modifier.clickable(onClick = onCancel)
+        )
+    }
+}
+
+@Composable
+private fun CoachingCueBanner(
+    viewModel: CameraViewModel,
+    mode: CameraMode
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    val cue = when (mode) {
+        CameraMode.PHOTOGRAPHER -> live.composition.primaryTip
+        CameraMode.GROUP -> live.multiPerson.statusMessage
+        else -> live.coachInstruction
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = cue,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun ShutterButtonWithLiveBorder(
+    viewModel: CameraViewModel,
+    isCapturing: Boolean,
+    isCameraReady: Boolean,
+    hasActiveCountdown: Boolean,
+    onCancel: () -> Unit,
+    onTrigger: () -> Unit
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    val enabled = !isCapturing && isCameraReady
+    val shutterBorder = when {
+        !isCameraReady -> Color.White.copy(alpha = 0.4f)
+        live.matchResult.captureReady -> AlignmentReady
+        else -> Color.White
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(80.dp)
+            .clip(CircleShape)
+            .border(4.dp, shutterBorder, CircleShape)
+            .padding(7.dp)
+            .clip(CircleShape)
+            .background(
+                when {
+                    isCapturing -> MaterialTheme.colorScheme.primary
+                    !isCameraReady -> Color.White.copy(alpha = 0.35f)
+                    else -> Color.White
+                }
+            )
+            .clickable(enabled = enabled) {
+                if (hasActiveCountdown) onCancel()
+                else onTrigger()
+            }
+            .testTag("camera_shutter_button")
+    ) {}
 }
 
 @Composable
@@ -836,11 +1049,12 @@ private fun QuickCameraToggle(
         color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
         else Color.Black.copy(alpha = 0.55f),
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {

@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -24,6 +25,27 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
+
+private data class LimbSpec(val a: Int, val b: Int, val thicknessFactor: Float)
+private data class ArcSpec(val a: Int, val b: Int, val c: Int)
+
+private val SILHOUETTE_LIMB_SPECS = listOf(
+    LimbSpec(LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_ELBOW, 0.92f),
+    LimbSpec(LandmarkIndices.LEFT_ELBOW, LandmarkIndices.LEFT_WRIST, 0.72f),
+    LimbSpec(LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_ELBOW, 0.92f),
+    LimbSpec(LandmarkIndices.RIGHT_ELBOW, LandmarkIndices.RIGHT_WRIST, 0.72f),
+    LimbSpec(LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_KNEE, 1.18f),
+    LimbSpec(LandmarkIndices.LEFT_KNEE, LandmarkIndices.LEFT_ANKLE, 0.90f),
+    LimbSpec(LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_KNEE, 1.18f),
+    LimbSpec(LandmarkIndices.RIGHT_KNEE, LandmarkIndices.RIGHT_ANKLE, 0.90f)
+)
+
+private val JOINT_ARC_SPECS = listOf(
+    ArcSpec(LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_ELBOW, LandmarkIndices.LEFT_WRIST),
+    ArcSpec(LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_ELBOW, LandmarkIndices.RIGHT_WRIST),
+    ArcSpec(LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_KNEE, LandmarkIndices.LEFT_ANKLE),
+    ArcSpec(LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_KNEE, LandmarkIndices.RIGHT_ANKLE)
+)
 
 /**
  * Renders a validated pose reference or live detected skeleton in one of
@@ -50,6 +72,7 @@ fun PoseFigureCanvas(
     isFrontCamera: Boolean = false,
     minVisibility: Float = 0.35f
 ) {
+    val torsoPath = remember { Path() }
     Canvas(modifier = modifier) {
         if (showSubtleGrid) {
             val gridColor = Color.White.copy(alpha = 0.05f)
@@ -103,7 +126,8 @@ fun PoseFigureCanvas(
                 strokeColor = color.copy(alpha = alpha * 0.92f),
                 scaleUnit = scaleUnit,
                 highlightedJoints = highlightedJoints,
-                warningJoints = warningJoints
+                warningJoints = warningJoints,
+                torsoPath = torsoPath
             )
 
             OverlayStyle.JOINT_POINT -> drawJointPointStyle(
@@ -179,7 +203,8 @@ private fun DrawScope.drawSilhouetteStyle(
     strokeColor: Color,
     scaleUnit: Float,
     highlightedJoints: Set<Int>,
-    warningJoints: Set<Int>
+    warningJoints: Set<Int>,
+    torsoPath: Path
 ) {
     val lSh = mapPt(LandmarkIndices.LEFT_SHOULDER)
     val rSh = mapPt(LandmarkIndices.RIGHT_SHOULDER)
@@ -195,21 +220,11 @@ private fun DrawScope.drawSilhouetteStyle(
     val contour = (scaleUnit * 0.011f).coerceIn(1.5f, 4.5f)
 
     // Limbs drawn as soft anatomical capsules (outer stroke + inner translucent fill)
-    val limbs = listOf(
-        Triple(LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_ELBOW, limbThick * 0.92f),
-        Triple(LandmarkIndices.LEFT_ELBOW, LandmarkIndices.LEFT_WRIST, limbThick * 0.72f),
-        Triple(LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_ELBOW, limbThick * 0.92f),
-        Triple(LandmarkIndices.RIGHT_ELBOW, LandmarkIndices.RIGHT_WRIST, limbThick * 0.72f),
-        Triple(LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_KNEE, limbThick * 1.18f),
-        Triple(LandmarkIndices.LEFT_KNEE, LandmarkIndices.LEFT_ANKLE, limbThick * 0.90f),
-        Triple(LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_KNEE, limbThick * 1.18f),
-        Triple(LandmarkIndices.RIGHT_KNEE, LandmarkIndices.RIGHT_ANKLE, limbThick * 0.90f)
-    )
-
-    limbs.forEach { (a, b, w) ->
-        val pA = mapPt(a) ?: return@forEach
-        val pB = mapPt(b) ?: return@forEach
-        val isWarn = a in warningJoints || b in warningJoints
+    SILHOUETTE_LIMB_SPECS.forEach { spec ->
+        val pA = mapPt(spec.a) ?: return@forEach
+        val pB = mapPt(spec.b) ?: return@forEach
+        val w = limbThick * spec.thicknessFactor
+        val isWarn = spec.a in warningJoints || spec.b in warningJoints
         val lineStroke = if (isWarn) AlignmentAlmost.copy(alpha = strokeColor.alpha) else strokeColor
         drawLine(lineStroke, Offset(pA.x, pA.y), Offset(pB.x, pB.y), w + contour * 2f, StrokeCap.Round)
         drawLine(fillColor, Offset(pA.x, pA.y), Offset(pB.x, pB.y), w, StrokeCap.Round)
@@ -217,15 +232,14 @@ private fun DrawScope.drawSilhouetteStyle(
 
     // Filled torso polygon connecting shoulders and hips
     if (lSh != null && rSh != null && lHip != null && rHip != null) {
-        val torso = Path().apply {
-            moveTo(lSh.x, lSh.y)
-            lineTo(rSh.x, rSh.y)
-            lineTo(rHip.x, rHip.y)
-            lineTo(lHip.x, lHip.y)
-            close()
-        }
-        drawPath(torso, fillColor)
-        drawPath(torso, strokeColor, style = Stroke(width = contour * 1.8f, join = StrokeJoin.Round))
+        torsoPath.reset()
+        torsoPath.moveTo(lSh.x, lSh.y)
+        torsoPath.lineTo(rSh.x, rSh.y)
+        torsoPath.lineTo(rHip.x, rHip.y)
+        torsoPath.lineTo(lHip.x, lHip.y)
+        torsoPath.close()
+        drawPath(torsoPath, fillColor)
+        drawPath(torsoPath, strokeColor, style = Stroke(width = contour * 1.8f, join = StrokeJoin.Round))
     }
 
     // Anatomical head oval + subtle neck
@@ -274,21 +288,15 @@ private fun DrawScope.drawJointPointStyle(
     }
 
     // Subtle angle arcs at elbows and knees
-    val arcJoints = listOf(
-        Triple(LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_ELBOW, LandmarkIndices.LEFT_WRIST),
-        Triple(LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_ELBOW, LandmarkIndices.RIGHT_WRIST),
-        Triple(LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_KNEE, LandmarkIndices.LEFT_ANKLE),
-        Triple(LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_KNEE, LandmarkIndices.RIGHT_ANKLE)
-    )
-    arcJoints.forEach { (a, b, c) ->
-        val pA = mapPt(a) ?: return@forEach
-        val pB = mapPt(b) ?: return@forEach
-        val pC = mapPt(c) ?: return@forEach
+    JOINT_ARC_SPECS.forEach { spec ->
+        val pA = mapPt(spec.a) ?: return@forEach
+        val pB = mapPt(spec.b) ?: return@forEach
+        val pC = mapPt(spec.c) ?: return@forEach
         val angA = atan2((pA.y - pB.y).toDouble(), (pA.x - pB.x).toDouble()) * (180.0 / PI)
         val angC = atan2((pC.y - pB.y).toDouble(), (pC.x - pB.x).toDouble()) * (180.0 / PI)
-        var sweep = ((angC - angA + 540.0) % 360.0) - 180.0
+        val sweep = ((angC - angA + 540.0) % 360.0) - 180.0
         val arcR = ringRadius * 1.9f
-        val arcColor = if (b in warningJoints) AlignmentAlmost.copy(alpha = 0.8f) else color.copy(alpha = 0.55f)
+        val arcColor = if (spec.b in warningJoints) AlignmentAlmost.copy(alpha = 0.8f) else color.copy(alpha = 0.55f)
         drawArc(
             color = arcColor,
             startAngle = angA.toFloat(),

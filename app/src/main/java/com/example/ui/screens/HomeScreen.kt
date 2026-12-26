@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,6 +54,11 @@ import com.example.domain.model.PoseDefinition
 import com.example.domain.model.PoseEnvironment
 import com.example.ui.components.PoseFigureCanvas
 import com.example.ui.components.PosePilotLogoMark
+
+private data class CategorySummary(
+    val sample: PoseDefinition?,
+    val count: Int
+)
 
 @Composable
 fun HomeScreen(
@@ -71,8 +77,28 @@ fun HomeScreen(
     onOpenCustom: () -> Unit,
     onOpenGallery: () -> Unit
 ) {
-    val favCount = allPoses.count { it.isFavourite }
-    val customCount = allPoses.count { it.isCustom }
+    val homeStats = remember(allPoses) {
+        var favs = 0
+        var custom = 0
+        val counts = HashMap<PoseCategory, Int>(PoseCategory.entries.size)
+        val samples = HashMap<PoseCategory, PoseDefinition>(PoseCategory.entries.size)
+        for (pose in allPoses) {
+            if (pose.isFavourite) favs++
+            if (pose.isCustom) custom++
+            counts[pose.category] = (counts[pose.category] ?: 0) + 1
+            if (pose.category !in samples) {
+                samples[pose.category] = pose
+            }
+        }
+        val map = PoseCategory.entries.associateWith { cat ->
+            CategorySummary(sample = samples[cat], count = counts[cat] ?: 0)
+        }
+        Triple(favs, custom, map)
+    }
+    val favCount = homeStats.first
+    val customCount = homeStats.second
+    val categoryStats = homeStats.third
+    val categoryRows = remember { PoseCategory.entries.chunked(2) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -80,12 +106,14 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Brand Header
-            item {
+            item(key = "header", contentType = "header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -121,12 +149,14 @@ fun HomeScreen(
             }
 
             // Hero Open Camera CTA Card
-            item {
+            item(key = "hero_cta", contentType = "hero") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -203,8 +233,11 @@ fun HomeScreen(
             }
 
             // Quick Access Shortcuts
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "quick_access", contentType = "quick_access") {
+                Column(
+                    modifier = Modifier.padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "Quick Access",
                         style = MaterialTheme.typography.titleMedium,
@@ -260,8 +293,11 @@ fun HomeScreen(
             }
 
             // Smart Pose Recommendations
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "recommendations", contentType = "recommendations") {
+                Column(
+                    modifier = Modifier.padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -281,7 +317,7 @@ fun HomeScreen(
                     }
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PoseEnvironment.entries) { env ->
+                        items(PoseEnvironment.entries, key = { it.name }) { env ->
                             val selected = env == selectedEnvironment
                             FilterChip(
                                 selected = selected,
@@ -296,7 +332,7 @@ fun HomeScreen(
                     }
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(recommendedPoses, key = { it.id }) { pose ->
+                        items(recommendedPoses, key = { it.id }, contentType = { "recommended_pose" }) { pose ->
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -346,88 +382,92 @@ fun HomeScreen(
                 }
             }
 
-            // All 18 Pose Categories Grid
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Pose Categories",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    val categories = PoseCategory.entries
-                    val rows = categories.chunked(2)
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rows.forEach { pair ->
+            // Pose Categories Section Header
+            item(key = "categories_header", contentType = "section_header") {
+                Text(
+                    text = "Pose Categories",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
+
+            // All 18 Pose Categories rendered lazily as 2-column rows
+            items(
+                items = categoryRows,
+                key = { pair -> pair.joinToString("_") { it.name } },
+                contentType = { "category_row" }
+            ) { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pair.forEach { cat ->
+                        val summary = categoryStats[cat]
+                        val sample = summary?.sample
+                        val count = summary?.count ?: 0
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onOpenCategory(cat) }
+                                .testTag("category_${cat.name.lowercase()}")
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                pair.forEach { cat ->
-                                    val sample = allPoses.firstOrNull { it.category == cat }
-                                    val count = allPoses.count { it.category == cat }
+                                if (sample != null) {
                                     Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { onOpenCategory(cat) }
-                                            .testTag("category_${cat.name.lowercase()}")
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.background,
+                                        modifier = Modifier.size(48.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            if (sample != null) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = MaterialTheme.colorScheme.background,
-                                                    modifier = Modifier.size(48.dp)
-                                                ) {
-                                                    PoseFigureCanvas(
-                                                        landmarks = sample.landmarks,
-                                                        style = OverlayStyle.SKELETON,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        secondaryColor = MaterialTheme.colorScheme.onSurface,
-                                                        paddingFraction = 0.12f,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = cat.label,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = "$count poses",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        PoseFigureCanvas(
+                                            landmarks = sample.landmarks,
+                                            style = OverlayStyle.SKELETON,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            secondaryColor = MaterialTheme.colorScheme.onSurface,
+                                            paddingFraction = 0.12f,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
                                     }
                                 }
-                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cat.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "$count poses",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "footer_spacer", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
         }
     }
 }

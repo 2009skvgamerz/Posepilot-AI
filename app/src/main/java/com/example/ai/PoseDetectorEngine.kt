@@ -27,6 +27,40 @@ data class LivePoseDetection(
 )
 
 /**
+ * Pure Kotlin frame gating logic shared between pre-decode skipping and submission.
+ * Enforces target FPS, thermal throttling cap, and single in-flight backpressure timeout.
+ */
+object FrameGate {
+    const val IN_FLIGHT_TIMEOUT_MS = 2500L
+    const val THERMAL_FPS_CAP = 6
+
+    fun effectiveFps(performanceMode: PerformanceMode, thermallyThrottled: Boolean): Int {
+        return if (thermallyThrottled) {
+            minOf(performanceMode.targetFps, THERMAL_FPS_CAP)
+        } else {
+            performanceMode.targetFps
+        }
+    }
+
+    fun minIntervalMs(performanceMode: PerformanceMode, thermallyThrottled: Boolean): Long {
+        return 1000L / effectiveFps(performanceMode, thermallyThrottled).coerceAtLeast(1)
+    }
+
+    fun canSubmitFrame(
+        nowMs: Long,
+        lastSubmitMs: Long,
+        isInFlight: Boolean,
+        lastStartUptimeMs: Long,
+        performanceMode: PerformanceMode,
+        thermallyThrottled: Boolean
+    ): Boolean {
+        if (nowMs - lastSubmitMs < minIntervalMs(performanceMode, thermallyThrottled)) return false
+        if (isInFlight && nowMs - lastStartUptimeMs <= IN_FLIGHT_TIMEOUT_MS) return false
+        return true
+    }
+}
+
+/**
  * Thread-safe on-device MediaPipe Pose Landmarker wrapper with:
  * - Explicit CPU delegate to prevent GPU/OpenGL crashes on emulators and older drivers
  * - Dedicated lock synchronizing initializeLive(), detectLiveAsync(), and closeLive()
@@ -184,6 +218,25 @@ class PoseDetectorEngine(
     }
 
     /**
+     * Lock-free pre-check so CameraManager can drop throttled/backpressured frames
+     * BEFORE allocating, converting, rotating, or analyzing any bitmap.
+     */
+    fun canAcceptFrame(
+        performanceMode: PerformanceMode,
+        nowMs: Long = SystemClock.uptimeMillis()
+    ): Boolean {
+        if (liveLandmarker == null) return false
+        return FrameGate.canSubmitFrame(
+            nowMs = nowMs,
+            lastSubmitMs = lastFrameSubmitMs,
+            isInFlight = isProcessingFrame.get(),
+            lastStartUptimeMs = lastStartUptimeMs,
+            performanceMode = performanceMode,
+            thermallyThrottled = isThermallyThrottled
+        )
+    }
+
+    /**
      * Thread-safely submits a frame respecting target FPS, thermal throttling,
      * single in-flight backpressure, and strictly monotonic timestamps.
      */
@@ -195,12 +248,7 @@ class PoseDetectorEngine(
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         if (liveLandmarker == null) return false
 
-        val effectiveFps = if (isThermallyThrottled) {
-            minOf(performanceMode.targetFps, 6)
-        } else {
-            performanceMode.targetFps
-        }
-        val minIntervalMs = (1000L / effectiveFps.coerceAtLeast(1))
+        val minIntervalMs = FrameGate.minIntervalMs(performanceMode, isThermallyThrottled)
         if (nowMs - lastFrameSubmitMs < minIntervalMs) {
             return false
         }
@@ -208,7 +256,7 @@ class PoseDetectorEngine(
         // Prevent native queue pile-up if previous inference is still running.
         // Failsafe reset after 2500ms in case a callback is ever dropped on teardown.
         if (!isProcessingFrame.compareAndSet(false, true)) {
-            if (nowMs - lastStartUptimeMs > 2500L) {
+            if (nowMs - lastStartUptimeMs > FrameGate.IN_FLIGHT_TIMEOUT_MS) {
                 isProcessingFrame.set(false)
             }
             return false
@@ -223,11 +271,13 @@ class PoseDetectorEngine(
             isProcessingFrame.set(false)
             return false
         }
+        val createdCopy = safeBitmap !== bitmap
 
         synchronized(nativeLock) {
             val landmarker = liveLandmarker
             if (landmarker == null) {
                 isProcessingFrame.set(false)
+                if (createdCopy && !safeBitmap.isRecycled) safeBitmap.recycle()
                 return false
             }
 
@@ -244,6 +294,7 @@ class PoseDetectorEngine(
             }.getOrElse { e ->
                 lastBitmapRef = null
                 isProcessingFrame.set(false)
+                if (createdCopy && !safeBitmap.isRecycled) safeBitmap.recycle()
                 onErrorCallback?.invoke(e.message ?: "Unable to analyze frame")
                 false
             }

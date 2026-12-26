@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class CameraUiState(
     val useFrontCamera: Boolean = false,
     val flashEnabled: Boolean = false,
@@ -46,25 +49,36 @@ data class CameraUiState(
     val autoCaptureEnabled: Boolean = false,
     val timerSeconds: Int = 0,
     val activeCountdown: Int? = null,
-    val autoCaptureProgress: Float = 0f,
-    val autoCaptureArmed: Boolean = false,
     val isCapturing: Boolean = false,
+    val cameraReady: Boolean = false,
+    val cameraBindError: String? = null,
     val burstEnabled: Boolean = false,
     val modelStatus: ModelStatus = ModelStatus.Loading,
     val isThermallyThrottled: Boolean = false,
+    val lastCapturedPath: String? = null,
+    val errorBanner: String? = null,
+    val successToast: String? = null,
+    val lowStorageWarning: Boolean = false
+)
+
+/**
+ * Rapidly changing pose-detection, coaching, composition, and auto-capture state.
+ * Collected only inside small leaf overlay/status composables to avoid full-screen recompositions.
+ */
+@Immutable
+data class LivePoseUiState(
     val liveLandmarks: List<PoseLandmark> = emptyList(),
     val liveAllPoses: List<List<PoseLandmark>> = emptyList(),
     val liveImageWidth: Int = 0,
     val liveImageHeight: Int = 0,
     val lastInferenceMs: Long = 0L,
     val matchResult: PoseMatchResult = PoseMatchResult(),
+    val warningJointIndices: Set<Int> = emptySet(),
     val coachInstruction: String = "Select a pose or step into the frame.",
     val composition: CompositionMetrics = CompositionMetrics(),
     val multiPerson: MultiPersonResult = MultiPersonResult(),
-    val lastCapturedPath: String? = null,
-    val errorBanner: String? = null,
-    val successToast: String? = null,
-    val lowStorageWarning: Boolean = false
+    val autoCaptureProgress: Float = 0f,
+    val autoCaptureArmed: Boolean = false
 )
 
 class CameraViewModel(
@@ -78,6 +92,9 @@ class CameraViewModel(
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    private val _liveState = MutableStateFlow(LivePoseUiState())
+    val liveState: StateFlow<LivePoseUiState> = _liveState.asStateFlow()
 
     @Volatile
     private var latestLuminance: Float = 128f
@@ -151,35 +168,55 @@ class CameraViewModel(
         poseMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
+        _liveState.update { it.copy(autoCaptureProgress = 0f, autoCaptureArmed = false) }
     }
 
-    fun onFrameAnalyzed(frame: AnalyzedFrame) {
-        latestLuminance = frame.meanLuminance
+    /**
+     * Pre-decode gate called by CameraManager before converting/rotating an ImageProxy.
+     */
+    fun shouldAnalyzeFrame(nowMs: Long): Boolean {
+        if (!isAiActive) return false
+        if (_uiState.value.modelStatus !is ModelStatus.Ready) return false
+        return container.poseDetectorEngine.canAcceptFrame(
+            performanceMode = currentPrefs.performanceMode,
+            nowMs = nowMs
+        )
+    }
+
+    /**
+     * Receives low-cadence direct luma samples even when AI inference is skipped or unavailable.
+     */
+    fun onLuminanceUpdated(meanLuminance: Float) {
+        latestLuminance = meanLuminance
         if (!isAiActive) return
-        if (_uiState.value.modelStatus is ModelStatus.Ready) {
-            container.poseDetectorEngine.detectLiveAsync(
-                bitmap = frame.bitmap,
-                performanceMode = currentPrefs.performanceMode
-            )
-        } else {
-            // Update real luminance composition metric even if AI model is unavailable.
-            if (_uiState.value.mode == CameraMode.PHOTOGRAPHER) {
-                val comp = CompositionAnalyzer.analyze(null, latestLuminance, latestHorizonRollDeg)
-                _uiState.update { it.copy(composition = comp) }
-            }
+        if (_uiState.value.modelStatus !is ModelStatus.Ready && _uiState.value.mode == CameraMode.PHOTOGRAPHER) {
+            val comp = CompositionAnalyzer.analyze(null, latestLuminance, latestHorizonRollDeg)
+            _liveState.update { it.copy(composition = comp) }
         }
+    }
+
+    /**
+     * Submits a prepared bitmap to MediaPipe. Returns true only if MediaPipe accepted and retained it.
+     */
+    fun onFrameAnalyzed(frame: AnalyzedFrame): Boolean {
+        latestLuminance = frame.meanLuminance
+        if (!isAiActive) return false
+        if (_uiState.value.modelStatus !is ModelStatus.Ready) return false
+        return container.poseDetectorEngine.detectLiveAsync(
+            bitmap = frame.bitmap,
+            performanceMode = currentPrefs.performanceMode
+        )
     }
 
     fun onHorizonRollChanged(rollDeg: Float) {
         latestHorizonRollDeg = rollDeg
-        val current = _uiState.value
-        if (current.mode == CameraMode.PHOTOGRAPHER) {
+        if (_uiState.value.mode == CameraMode.PHOTOGRAPHER) {
             val comp = CompositionAnalyzer.analyze(
-                landmarks = current.liveLandmarks.takeIf { it.size >= 33 },
+                landmarks = _liveState.value.liveLandmarks.takeIf { it.size >= 33 },
                 meanLuminance = latestLuminance,
                 horizonRollDeg = rollDeg
             )
-            _uiState.update { it.copy(composition = comp) }
+            _liveState.update { it.copy(composition = comp) }
         }
     }
 
@@ -210,7 +247,7 @@ class CameraViewModel(
                 boxes.size < expected -> "Detected ${boxes.size} of $expected people. Move into frame."
                 else -> "All ${boxes.size} people framed clearly."
             }
-            _uiState.update {
+            _liveState.update {
                 it.copy(
                     liveLandmarks = primaryPose,
                     liveAllPoses = detection.poses,
@@ -236,7 +273,7 @@ class CameraViewModel(
                 meanLuminance = latestLuminance,
                 horizonRollDeg = latestHorizonRollDeg
             )
-            _uiState.update {
+            _liveState.update {
                 it.copy(
                     liveLandmarks = primaryPose,
                     liveAllPoses = detection.poses,
@@ -294,7 +331,13 @@ class CameraViewModel(
             nowMs = nowMs
         )
 
-        _uiState.update {
+        val warningJoints = if (match.unmatchedJoints.isEmpty()) {
+            emptySet()
+        } else {
+            match.unmatchedJoints.mapTo(HashSet(match.unmatchedJoints.size)) { it.landmarkIndex }
+        }
+
+        _liveState.update {
             it.copy(
                 liveLandmarks = primaryPose,
                 liveAllPoses = detection.poses,
@@ -302,6 +345,7 @@ class CameraViewModel(
                 liveImageHeight = detection.imageHeight,
                 lastInferenceMs = detection.inferenceTimeMs,
                 matchResult = match,
+                warningJointIndices = warningJoints,
                 coachInstruction = coach.instruction,
                 autoCaptureProgress = autoTick.progress,
                 autoCaptureArmed = autoTick.isArmed
@@ -317,7 +361,15 @@ class CameraViewModel(
         poseMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
-        _uiState.update { it.copy(activePose = pose, matchResult = PoseMatchResult()) }
+        _uiState.update { it.copy(activePose = pose) }
+        _liveState.update {
+            it.copy(
+                matchResult = PoseMatchResult(),
+                warningJointIndices = emptySet(),
+                autoCaptureProgress = 0f,
+                autoCaptureArmed = false
+            )
+        }
         if (pose != null) {
             viewModelScope.launch { container.poseRepository.markUsed(pose.id) }
         }
@@ -328,7 +380,23 @@ class CameraViewModel(
         _uiState.update {
             it.copy(
                 useFrontCamera = nextFront,
+                cameraReady = false,
+                cameraBindError = null,
                 flashEnabled = if (nextFront) false else it.flashEnabled
+            )
+        }
+    }
+
+    fun onCameraBindStarting() {
+        _uiState.update { it.copy(cameraReady = false, cameraBindError = null) }
+    }
+
+    fun onCameraBindFailed(message: String) {
+        _uiState.update {
+            it.copy(
+                cameraReady = false,
+                cameraBindError = message,
+                errorBanner = message
             )
         }
     }
@@ -344,6 +412,8 @@ class CameraViewModel(
         _uiState.update {
             it.copy(
                 capabilities = cap,
+                cameraReady = true,
+                cameraBindError = null,
                 flashEnabled = if (!cap.hasFlash) false else it.flashEnabled
             )
         }
@@ -362,7 +432,8 @@ class CameraViewModel(
     fun toggleVoice() { _uiState.update { it.copy(voiceEnabled = !it.voiceEnabled) } }
     fun toggleAutoCapture() {
         autoCaptureController.reset()
-        _uiState.update { it.copy(autoCaptureEnabled = !it.autoCaptureEnabled, autoCaptureProgress = 0f, autoCaptureArmed = false) }
+        _uiState.update { it.copy(autoCaptureEnabled = !it.autoCaptureEnabled) }
+        _liveState.update { it.copy(autoCaptureProgress = 0f, autoCaptureArmed = false) }
     }
     fun toggleBurst() { _uiState.update { it.copy(burstEnabled = !it.burstEnabled) } }
     fun setTimerSeconds(sec: Int) { _uiState.update { it.copy(timerSeconds = sec.coerceIn(0, 30)) } }
@@ -370,7 +441,8 @@ class CameraViewModel(
     fun cancelAutoOrTimer() {
         autoCaptureController.cancel()
         countdownJobRunning = false
-        _uiState.update { it.copy(activeCountdown = null, autoCaptureProgress = 0f, autoCaptureArmed = false) }
+        _uiState.update { it.copy(activeCountdown = null) }
+        _liveState.update { it.copy(autoCaptureProgress = 0f, autoCaptureArmed = false) }
     }
 
     fun updateOverlayTransform(transform: (OverlayTransform) -> OverlayTransform) {
@@ -386,7 +458,7 @@ class CameraViewModel(
     }
 
     fun triggerShutter() {
-        if (_uiState.value.isCapturing || countdownJobRunning) return
+        if (_uiState.value.isCapturing || !_uiState.value.cameraReady || countdownJobRunning) return
         val timer = _uiState.value.timerSeconds
         if (timer <= 0) {
             autoCaptureController.onManualCapture(System.currentTimeMillis())
@@ -442,7 +514,7 @@ class CameraViewModel(
                 val metrics = cameraManager.latestFrameMetrics
                     ?: BestShotEvaluator.evaluate(ByteArray(0), 0, 0)
                 val align = state.activePose?.let {
-                    state.matchResult.alignmentPercent.takeIf { p -> p > 0 }
+                    _liveState.value.matchResult.alignmentPercent.takeIf { p -> p > 0 }
                 }
                 capturedEntries += Triple(file, metrics, align)
                 if (i < burstCount - 1) delay(280L)

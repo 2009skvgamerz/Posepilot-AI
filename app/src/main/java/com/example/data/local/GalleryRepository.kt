@@ -30,6 +30,40 @@ data class StorageInfo(
     val photoCount: Int
 )
 
+/**
+ * Pure JVM-testable storage path, EXIF dimension, and free-space guards for captured photos.
+ */
+object PhotoStorageGuards {
+    fun isPathInsideDir(baseDir: File, candidate: File): Boolean {
+        return runCatching {
+            val baseCanonical = baseDir.canonicalFile.toPath()
+            val candidateCanonical = candidate.canonicalFile.toPath()
+            candidateCanonical.startsWith(baseCanonical)
+        }.getOrDefault(false)
+    }
+
+    fun hasEnoughBytes(availableBytes: Long, minRequiredBytes: Long): Boolean {
+        return availableBytes >= minRequiredBytes && availableBytes > 0L
+    }
+
+    fun swapDimensionsForExif(width: Int, height: Int, exifOrientation: Int): Pair<Int, Int> {
+        val safeW = width.coerceAtLeast(0)
+        val safeH = height.coerceAtLeast(0)
+        return if (exifOrientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            exifOrientation == ExifInterface.ORIENTATION_ROTATE_270
+        ) {
+            safeH to safeW
+        } else {
+            safeW to safeH
+        }
+    }
+
+    fun buildExportFileName(timestampMs: Long): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestampMs))
+        return "PosePilot_${stamp}.jpg"
+    }
+}
+
 class GalleryRepository(
     private val context: Context,
     private val photoDao: PhotoDao
@@ -65,7 +99,7 @@ class GalleryRepository(
     fun hasSufficientStorage(minBytes: Long = AppConfig.MIN_FREE_STORAGE_BYTES): Boolean {
         return runCatching {
             val stat = StatFs(photosDir.absolutePath)
-            stat.availableBytes >= minBytes
+            PhotoStorageGuards.hasEnoughBytes(stat.availableBytes, minBytes)
         }.getOrDefault(false)
     }
 
@@ -85,6 +119,7 @@ class GalleryRepository(
         isBurstBest: Boolean = false,
         burstGroupId: String? = null
     ): CapturedPhoto = withContext(Dispatchers.IO) {
+        require(file.exists() && file.length() > 0L) { "Captured photo file is missing or empty." }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         var w = bounds.outWidth.coerceAtLeast(0)
@@ -97,13 +132,9 @@ class GalleryRepository(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL
             )
-            if (orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-                orientation == ExifInterface.ORIENTATION_ROTATE_270
-            ) {
-                val tmp = w
-                w = h
-                h = tmp
-            }
+            val swapped = PhotoStorageGuards.swapDimensionsForExif(w, h, orientation)
+            w = swapped.first
+            h = swapped.second
         }
 
         val size = file.length()
@@ -156,7 +187,7 @@ class GalleryRepository(
             val source = File(photo.filePath)
             require(source.exists()) { "Photo file no longer exists on device." }
 
-            val fileName = "PosePilot_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(photo.timestampMs))}.jpg"
+            val fileName = PhotoStorageGuards.buildExportFileName(photo.timestampMs)
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -170,14 +201,19 @@ class GalleryRepository(
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("Unable to create gallery entry.")
 
-            resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(source).use { inp -> inp.copyTo(out) }
-            } ?: error("Unable to write exported photo.")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(source).use { inp -> inp.copyTo(out) }
+                } ?: error("Unable to write exported photo.")
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+            } catch (e: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
             }
             uri
         }
@@ -185,12 +221,14 @@ class GalleryRepository(
 
     fun createShareIntent(photo: CapturedPhoto): Intent? {
         val source = File(photo.filePath)
-        if (!source.exists()) return null
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            source
-        )
+        if (!source.exists() || !PhotoStorageGuards.isPathInsideDir(photosDir, source)) return null
+        val uri = runCatching {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                source
+            )
+        }.getOrNull() ?: return null
         return Intent(Intent.ACTION_SEND).apply {
             type = "image/jpeg"
             putExtra(Intent.EXTRA_STREAM, uri)

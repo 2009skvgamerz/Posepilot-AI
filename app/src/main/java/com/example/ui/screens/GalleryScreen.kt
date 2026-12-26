@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -90,8 +92,11 @@ fun GalleryScreen(
             onBack = { previewPhoto = null },
             onSave = { onExportPhoto(activePreview) },
             onShare = {
-                onCreateShareIntent(activePreview)?.let { intent ->
-                    context.startActivity(android.content.Intent.createChooser(intent, "Share photo"))
+                val intent = onCreateShareIntent(activePreview)
+                if (intent != null) {
+                    runCatching {
+                        context.startActivity(android.content.Intent.createChooser(intent, "Share photo"))
+                    }
                 }
             },
             onDelete = { pendingDeleteIds = listOf(activePreview.id) }
@@ -310,21 +315,34 @@ private fun PhotoFullscreenPreview(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("gallery_preview_back")
+            ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
             Row {
-                IconButton(onClick = onSave) {
+                IconButton(
+                    onClick = onSave,
+                    modifier = Modifier.testTag("gallery_preview_save")
+                ) {
                     Icon(Icons.Rounded.Download, contentDescription = "Save to gallery", tint = Color.White)
                 }
-                IconButton(onClick = onShare) {
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier.testTag("gallery_preview_share")
+                ) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share photo", tint = Color.White)
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("gallery_preview_delete")
+                ) {
                     Icon(Icons.Rounded.Delete, contentDescription = "Delete photo", tint = Color.White)
                 }
             }
@@ -335,6 +353,7 @@ private fun PhotoFullscreenPreview(
             color = Color.Black.copy(alpha = 0.72f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {

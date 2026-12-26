@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.OverlayStyle
@@ -50,6 +52,7 @@ fun OverlayControlsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -68,7 +71,8 @@ fun OverlayControlsSheet(
                     FilterChip(
                         selected = transform.style == st,
                         onClick = { onUpdate { it.copy(style = st, visible = true) } },
-                        label = { Text(st.label) }
+                        label = { Text(st.label) },
+                        modifier = Modifier.testTag("overlay_style_${st.name.lowercase()}")
                     )
                 }
             }
@@ -81,7 +85,8 @@ fun OverlayControlsSheet(
                 Slider(
                     value = transform.opacity,
                     onValueChange = { v -> onUpdate { it.copy(opacity = v) } },
-                    valueRange = 0.2f..1.0f
+                    valueRange = 0.2f..1.0f,
+                    modifier = Modifier.testTag("overlay_opacity_slider")
                 )
             }
 
@@ -93,7 +98,8 @@ fun OverlayControlsSheet(
                 Slider(
                     value = transform.scale,
                     onValueChange = { v -> onUpdate { it.copy(scale = v) } },
-                    valueRange = 0.6f..1.6f
+                    valueRange = 0.6f..1.6f,
+                    modifier = Modifier.testTag("overlay_scale_slider")
                 )
             }
 
@@ -105,7 +111,8 @@ fun OverlayControlsSheet(
                 Text("Mirror Pose Horizontally", style = MaterialTheme.typography.bodyLarge)
                 Switch(
                     checked = transform.mirrored,
-                    onCheckedChange = { m -> onUpdate { it.copy(mirrored = m) } }
+                    onCheckedChange = { m -> onUpdate { it.copy(mirrored = m) } },
+                    modifier = Modifier.testTag("overlay_mirror_switch")
                 )
             }
 
@@ -117,7 +124,8 @@ fun OverlayControlsSheet(
                 Text("Show Reference Overlay", style = MaterialTheme.typography.bodyLarge)
                 Switch(
                     checked = transform.visible,
-                    onCheckedChange = { vis -> onUpdate { it.copy(visible = vis) } }
+                    onCheckedChange = { vis -> onUpdate { it.copy(visible = vis) } },
+                    modifier = Modifier.testTag("overlay_visible_switch")
                 )
             }
 
@@ -152,6 +160,7 @@ fun PosePickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -226,6 +235,7 @@ fun TimerPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -235,7 +245,8 @@ fun TimerPickerSheet(
                     FilterChip(
                         selected = selectedSeconds == sec,
                         onClick = { onSelect(sec) },
-                        label = { Text(label) }
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("timer_preset_${sec}s")
                     )
                 }
             }

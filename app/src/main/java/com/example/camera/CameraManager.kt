@@ -3,7 +3,11 @@ package com.example.camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.util.Size
+import android.view.Display
+import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -37,10 +41,16 @@ data class CameraCapabilities(
 
 data class AnalyzedFrame(
     val bitmap: Bitmap,
-    val meanLuminance: Float,
-    val lumaGrid: ByteArray,
-    val lumaWidth: Int,
-    val lumaHeight: Int
+    val meanLuminance: Float
+)
+
+data class FramePipelineStats(
+    val receivedFrames: Long = 0L,
+    val analyzedFrames: Long = 0L,
+    val skippedFrames: Long = 0L,
+    val lumaOnlyFrames: Long = 0L,
+    val lastProcessTimeMs: Float = 0f,
+    val avgProcessTimeMs: Float = 0f
 )
 
 /**
@@ -56,6 +66,24 @@ class CameraManager(private val context: Context) {
     private var analysisExecutor: ExecutorService? = null
     private val isReleased = AtomicBoolean(false)
 
+    // Pre-allocated scratch buffers owned strictly by the single-threaded analysisExecutor.
+    private val rotateMatrix = Matrix()
+    private var rowDataScratch: ByteArray = ByteArray(0)
+    private var rowPixelsScratch: IntArray = IntArray(0)
+    private val lumaGridWidth = 64
+    private val lumaGridHeight = 64
+    private val lumaGridScratch = ByteArray(lumaGridWidth * lumaGridHeight)
+    private var lastLumaSampleMs: Long = 0L
+
+    // Lightweight frame pipeline telemetry (primitives only — zero per-frame allocations).
+    @Volatile private var receivedFrames: Long = 0L
+    @Volatile private var analyzedFrames: Long = 0L
+    @Volatile private var skippedFrames: Long = 0L
+    @Volatile private var lumaOnlyFrames: Long = 0L
+    @Volatile private var lastProcessTimeMs: Float = 0f
+    @Volatile private var totalProcessTimeMs: Double = 0.0
+    @Volatile private var measuredFrameCount: Long = 0L
+
     @Volatile
     var latestFrameMetrics: BestShotMetrics? = null
         private set
@@ -64,14 +92,28 @@ class CameraManager(private val context: Context) {
     var latestMeanLuminance: Float = 128f
         private set
 
+    fun getPipelineStats(): FramePipelineStats {
+        val count = measuredFrameCount
+        return FramePipelineStats(
+            receivedFrames = receivedFrames,
+            analyzedFrames = analyzedFrames,
+            skippedFrames = skippedFrames,
+            lumaOnlyFrames = lumaOnlyFrames,
+            lastProcessTimeMs = lastProcessTimeMs,
+            avgProcessTimeMs = if (count > 0L) (totalProcessTimeMs / count).toFloat() else 0f
+        )
+    }
+
     fun bind(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
         useFrontCamera: Boolean,
         imageQuality: ImageQualityOption,
         enableFlash: Boolean,
+        shouldAnalyzeFrame: (nowMs: Long) -> Boolean,
         onCapabilities: (CameraCapabilities) -> Unit,
-        onFrameAnalyzed: (AnalyzedFrame) -> Unit,
+        onFrameAnalyzed: (AnalyzedFrame) -> Boolean,
+        onLuminanceUpdated: (Float) -> Unit,
         onError: (String) -> Unit
     ) {
         isReleased.set(false)
@@ -114,10 +156,13 @@ class CameraManager(private val context: Context) {
                     .build()
                     .also { it.surfaceProvider = previewView.surfaceProvider }
 
+                val rotation = currentDisplayRotation()
+
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .setJpegQuality(imageQuality.jpegQuality)
                     .setResolutionSelector(photoResolutionSelector)
+                    .setTargetRotation(rotation)
                     .setFlashMode(
                         if (enableFlash && !useFrontCamera) ImageCapture.FLASH_MODE_ON
                         else ImageCapture.FLASH_MODE_OFF
@@ -129,6 +174,7 @@ class CameraManager(private val context: Context) {
                     .setResolutionSelector(analysisResolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .setTargetRotation(rotation)
                     .build()
                 imageAnalysis = analysis
 
@@ -140,7 +186,12 @@ class CameraManager(private val context: Context) {
                 val executor = analysisExecutor!!
 
                 analysis.setAnalyzer(executor) { proxy ->
-                    processImageProxy(proxy, onFrameAnalyzed)
+                    processImageProxy(
+                        proxy = proxy,
+                        shouldAnalyzeFrame = shouldAnalyzeFrame,
+                        onFrameAnalyzed = onFrameAnalyzed,
+                        onLuminanceUpdated = onLuminanceUpdated
+                    )
                 }
 
                 provider.unbindAll()
@@ -163,6 +214,16 @@ class CameraManager(private val context: Context) {
                 onError(e.message ?: "Unable to start camera preview.")
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    fun updateTargetRotation(rotation: Int) {
+        imageCapture?.targetRotation = rotation
+        imageAnalysis?.targetRotation = rotation
+    }
+
+    private fun currentDisplayRotation(): Int {
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        return displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
     }
 
     fun setFlashMode(enabled: Boolean) {
@@ -196,6 +257,7 @@ class CameraManager(private val context: Context) {
     /**
      * Converts RGBA_8888 ImageProxy to an ARGB_8888 Bitmap safely in pure Kotlin/Java
      * (handling arbitrary rowStride padding without relying on native YUV converter libs).
+     * Reuses single-thread scratch arrays to avoid per-frame GC churn.
      */
     private fun rgbaProxyToBitmap(proxy: ImageProxy): Bitmap? {
         val plane = proxy.planes.firstOrNull() ?: return null
@@ -218,14 +280,19 @@ class CameraManager(private val context: Context) {
             }
             bitmap.copyPixelsFromBuffer(buffer)
         } else {
-            val rowData = ByteArray(rowStride)
-            val pixels = IntArray(width)
+            if (rowDataScratch.size < rowStride) {
+                rowDataScratch = ByteArray(rowStride)
+            }
+            if (rowPixelsScratch.size < width) {
+                rowPixelsScratch = IntArray(width)
+            }
+            val rowData = rowDataScratch
+            val pixels = rowPixelsScratch
             for (y in 0 until height) {
                 if (buffer.remaining() < width * pixelStride) break
                 val bytesToRead = minOf(rowStride, buffer.remaining())
                 buffer.get(rowData, 0, bytesToRead)
                 var src = 0
-                var dst = 0
                 for (x in 0 until width) {
                     if (src + 3 < bytesToRead) {
                         val r = rowData[src].toInt() and 0xFF
@@ -235,7 +302,6 @@ class CameraManager(private val context: Context) {
                         pixels[x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                     }
                     src += pixelStride
-                    dst += 4
                 }
                 bitmap.setPixels(pixels, 0, width, 0, y, width, 1)
             }
@@ -243,15 +309,90 @@ class CameraManager(private val context: Context) {
         return bitmap
     }
 
+    /**
+     * Zero-bitmap strided 64x64 luma sampling directly from the RGBA_8888 ImageProxy buffer.
+     * Both mean luminance and 4-neighbor Laplacian sharpness are rotation-invariant.
+     */
+    private fun sampleLumaFromProxy(proxy: ImageProxy): Float? {
+        val plane = proxy.planes.firstOrNull() ?: return null
+        val width = proxy.width
+        val height = proxy.height
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (width <= 0 || height <= 0 || pixelStride < 3 || rowStride < width * pixelStride) {
+            return null
+        }
+
+        val buffer = plane.buffer.duplicate()
+        val limit = buffer.limit()
+        var sum = 0L
+        var idx = 0
+        for (gy in 0 until lumaGridHeight) {
+            val srcY = (gy * height) / lumaGridHeight
+            val rowOffset = srcY * rowStride
+            for (gx in 0 until lumaGridWidth) {
+                val srcX = (gx * width) / lumaGridWidth
+                val pos = rowOffset + srcX * pixelStride
+                if (pos + 2 < limit) {
+                    val r = buffer.get(pos).toInt() and 0xFF
+                    val g = buffer.get(pos + 1).toInt() and 0xFF
+                    val b = buffer.get(pos + 2).toInt() and 0xFF
+                    val y = ((r * 77 + g * 150 + b * 29) shr 8).coerceIn(0, 255)
+                    lumaGridScratch[idx] = y.toByte()
+                    sum += y
+                } else {
+                    lumaGridScratch[idx] = 0
+                }
+                idx++
+            }
+        }
+        val mean = sum.toFloat() / idx.toFloat()
+        latestMeanLuminance = mean
+        latestFrameMetrics = BestShotEvaluator.evaluate(lumaGridScratch, lumaGridWidth, lumaGridHeight)
+        return mean
+    }
+
     private fun processImageProxy(
         proxy: ImageProxy,
-        onFrameAnalyzed: (AnalyzedFrame) -> Unit
+        shouldAnalyzeFrame: (nowMs: Long) -> Boolean,
+        onFrameAnalyzed: (AnalyzedFrame) -> Boolean,
+        onLuminanceUpdated: (Float) -> Unit
     ) {
         if (isReleased.get()) {
             proxy.close()
             return
         }
+        receivedFrames++
+        val nowMs = SystemClock.uptimeMillis()
+        val runAi = shouldAnalyzeFrame(nowMs)
+        val runLuma = (nowMs - lastLumaSampleMs) >= LUMA_SAMPLE_INTERVAL_MS
+
+        // Fast-path drop: zero bitmap allocation, zero rotation, zero pixel scan.
+        if (!runAi && !runLuma) {
+            skippedFrames++
+            proxy.close()
+            return
+        }
+
+        val startNanos = SystemClock.elapsedRealtimeNanos()
         try {
+            var meanLuma = latestMeanLuminance
+            if (runLuma) {
+                lastLumaSampleMs = nowMs
+                sampleLumaFromProxy(proxy)?.let { sampled ->
+                    meanLuma = sampled
+                    if (!isReleased.get()) {
+                        onLuminanceUpdated(sampled)
+                    }
+                }
+            }
+
+            // If only periodic brightness/sharpness sampling was needed, avoid bitmap decode entirely.
+            if (!runAi) {
+                lumaOnlyFrames++
+                return
+            }
+
             val rawBitmap = rgbaProxyToBitmap(proxy) ?: return
             val rotation = proxy.imageInfo.rotationDegrees
 
@@ -262,11 +403,10 @@ class CameraManager(private val context: Context) {
             } else 1f
 
             val upright = if (rotation != 0 || scale < 1f) {
-                val matrix = Matrix().apply {
-                    if (scale < 1f) postScale(scale, scale)
-                    if (rotation != 0) postRotate(rotation.toFloat())
-                }
-                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true).also {
+                rotateMatrix.reset()
+                if (scale < 1f) rotateMatrix.postScale(scale, scale)
+                if (rotation != 0) rotateMatrix.postRotate(rotation.toFloat())
+                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, rotateMatrix, true).also {
                     if (it !== rawBitmap) rawBitmap.recycle()
                 }
             } else {
@@ -274,53 +414,35 @@ class CameraManager(private val context: Context) {
             }
 
             if (isReleased.get()) {
-                upright.recycle()
+                if (!upright.isRecycled) upright.recycle()
                 return
             }
 
-            // Downsample to a lightweight 64x64 luma grid for fast brightness + sharpness checks.
-            val gridW = 64
-            val gridH = 64
-            val scaled = Bitmap.createScaledBitmap(upright, gridW, gridH, false)
-            val pixels = IntArray(gridW * gridH)
-            scaled.getPixels(pixels, 0, gridW, 0, 0, gridW, gridH)
-            if (scaled !== upright) scaled.recycle()
-
-            val luma = ByteArray(gridW * gridH)
-            var sum = 0L
-            for (i in pixels.indices) {
-                val p = pixels[i]
-                val r = (p shr 16) and 0xFF
-                val g = (p shr 8) and 0xFF
-                val b = p and 0xFF
-                val y = ((r * 77 + g * 150 + b * 29) shr 8).coerceIn(0, 255)
-                luma[i] = y.toByte()
-                sum += y
-            }
-            val mean = sum.toFloat() / pixels.size.toFloat()
-            latestMeanLuminance = mean
-            latestFrameMetrics = BestShotEvaluator.evaluate(luma, gridW, gridH)
-
-            if (!isReleased.get()) {
-                onFrameAnalyzed(
-                    AnalyzedFrame(
-                        bitmap = upright,
-                        meanLuminance = mean,
-                        lumaGrid = luma,
-                        lumaWidth = gridW,
-                        lumaHeight = gridH
-                    )
+            analyzedFrames++
+            val acceptedByDetector = onFrameAnalyzed(
+                AnalyzedFrame(
+                    bitmap = upright,
+                    meanLuminance = meanLuma
                 )
+            )
+            // Safe to recycle ONLY when MediaPipe did not retain the bitmap reference.
+            if (!acceptedByDetector && !upright.isRecycled) {
+                upright.recycle()
             }
         } catch (_: Throwable) {
             // Skip malformed frame safely without crashing the preview pipeline.
         } finally {
+            val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000f
+            lastProcessTimeMs = elapsedMs
+            totalProcessTimeMs += elapsedMs
+            measuredFrameCount++
             proxy.close()
         }
     }
 
     fun release() {
         isReleased.set(true)
+        lastLumaSampleMs = 0L
         runCatching { imageAnalysis?.clearAnalyzer() }
         imageAnalysis = null
         runCatching { cameraProvider?.unbindAll() }
@@ -329,5 +451,9 @@ class CameraManager(private val context: Context) {
         // Use graceful shutdown() instead of shutdownNow() so native JNI calls never get interrupted mid-flight.
         analysisExecutor?.shutdown()
         analysisExecutor = null
+    }
+
+    private companion object {
+        const val LUMA_SAMPLE_INTERVAL_MS = 300L
     }
 }
