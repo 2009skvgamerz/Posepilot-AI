@@ -49,6 +49,7 @@ class CoachEngine(
 
         val speechElapsed = nowMs - lastSpokenTimeMs
         val shouldSpeak = when {
+            result.stage == AlignmentStage.NO_SUBJECT -> false
             activeInstruction.isBlank() -> false
             activeInstruction != lastSpokenInstruction && speechElapsed >= 1600L -> true
             activeInstruction == lastSpokenInstruction && speechElapsed >= repeatSpeechCooldownMs &&

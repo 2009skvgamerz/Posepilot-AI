@@ -64,7 +64,8 @@ data class PoseLandmark(
     val x: Float,
     val y: Float,
     val z: Float = 0f,
-    val visibility: Float = 1f
+    val visibility: Float = 1f,
+    val presence: Float = 1f
 )
 
 enum class PoseCategory(val label: String) {
@@ -169,7 +170,7 @@ enum class CameraMode(val label: String) {
 }
 
 enum class AlignmentStage(val label: String) {
-    NO_SUBJECT("No Subject"),
+    NO_SUBJECT("No person detected"),
     LOW_CONFIDENCE("Adjust Framing"),
     GETTING_STARTED("Getting Started"),
     ALMOST_ALIGNED("Almost Aligned"),

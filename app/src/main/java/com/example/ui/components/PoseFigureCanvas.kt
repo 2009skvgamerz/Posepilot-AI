@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.domain.matching.CoordMapper
+import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.MappedPoint
 import com.example.domain.model.LandmarkIndices
 import com.example.domain.model.OverlayStyle
@@ -70,7 +71,7 @@ fun PoseFigureCanvas(
     imageWidth: Int = 0,
     imageHeight: Int = 0,
     isFrontCamera: Boolean = false,
-    minVisibility: Float = 0.35f
+    minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE
 ) {
     val torsoPath = remember { Path() }
     Canvas(modifier = modifier) {
@@ -86,7 +87,7 @@ fun PoseFigureCanvas(
 
         val mapPt: (Int) -> MappedPoint? = { idx ->
             val lm = landmarks[idx]
-            if (isLiveMapped && lm.visibility < minVisibility) {
+            if (isLiveMapped && HumanPresenceValidator.effectiveConfidence(lm) < minVisibility) {
                 null
             } else if (isLiveMapped) {
                 CoordMapper.mapLandmarkToView(

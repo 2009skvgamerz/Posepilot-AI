@@ -99,6 +99,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.domain.matching.HumanPresenceValidator
+import com.example.domain.model.AlignmentStage
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.CameraMode
 import com.example.domain.model.ModelStatus
@@ -769,7 +771,7 @@ private fun LiveSkeletonOverlayLayer(
     isFrontCamera: Boolean
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    if (live.liveLandmarks.size >= 33 && live.liveImageWidth > 0) {
+    if (live.hasValidPerson && live.liveLandmarks.size >= 33 && live.liveImageWidth > 0) {
         PoseFigureCanvas(
             landmarks = live.liveLandmarks,
             style = OverlayStyle.SKELETON,
@@ -779,6 +781,7 @@ private fun LiveSkeletonOverlayLayer(
             imageWidth = live.liveImageWidth,
             imageHeight = live.liveImageHeight,
             isFrontCamera = isFrontCamera,
+            minVisibility = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -797,7 +800,7 @@ private fun GroupBoxesOverlayLayer(
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
     val boxes = live.multiPerson.boxes
-    if (boxes.isEmpty()) return
+    if (!live.hasValidPerson || boxes.isEmpty()) return
     Canvas(modifier = Modifier.fillMaxSize()) {
         boxes.forEach { box ->
             val left = if (isFrontCamera) (1f - box.right) * size.width else box.left * size.width
@@ -850,7 +853,11 @@ private fun CameraLiveStatusBadge(
         mode == CameraMode.GROUP -> {
             Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
                 Text(
-                    text = "Experimental • ${live.multiPerson.detectedCount}/${live.multiPerson.expectedCount} in frame",
+                    text = if (live.hasValidPerson) {
+                        "Experimental • ${live.multiPerson.detectedCount}/${live.multiPerson.expectedCount} in frame"
+                    } else {
+                        "Experimental • ${HumanPresenceValidator.NO_PERSON_MESSAGE}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -860,12 +867,23 @@ private fun CameraLiveStatusBadge(
         mode == CameraMode.PHOTOGRAPHER -> {
             Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
                 Text(
-                    text = "${if (live.composition.isHorizonLevel) "Level" else "${live.composition.horizonRollDeg}°"} • ${live.composition.brightnessStatus}",
+                    text = if (live.hasValidPerson) {
+                        "${if (live.composition.isHorizonLevel) "Level" else "${live.composition.horizonRollDeg}°"} • ${live.composition.brightnessStatus}"
+                    } else {
+                        "${HumanPresenceValidator.NO_PERSON_MESSAGE} • ${if (live.composition.isHorizonLevel) "Level" else "${live.composition.horizonRollDeg}°"}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (live.composition.isHorizonLevel) AlignmentReady else AlignmentAlmost,
+                    color = if (live.hasValidPerson && live.composition.isHorizonLevel) AlignmentReady else AlignmentAlmost,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
+        }
+        guidanceEnabled && !live.hasValidPerson -> {
+            AlignmentPill(
+                stage = AlignmentStage.NO_SUBJECT,
+                percent = 0,
+                showPercent = false
+            )
         }
         guidanceEnabled && hasActivePose -> {
             AlignmentPill(
@@ -884,7 +902,7 @@ private fun AutoCaptureRingLayer(
     modifier: Modifier = Modifier
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    if (!live.autoCaptureArmed) return
+    if (!live.hasValidPerson || !live.autoCaptureArmed) return
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -944,7 +962,7 @@ private fun ShutterButtonWithLiveBorder(
     val enabled = !isCapturing && isCameraReady
     val shutterBorder = when {
         !isCameraReady -> Color.White.copy(alpha = 0.4f)
-        live.matchResult.captureReady -> AlignmentReady
+        live.hasValidPerson && live.matchResult.captureReady -> AlignmentReady
         else -> Color.White
     }
     Box(

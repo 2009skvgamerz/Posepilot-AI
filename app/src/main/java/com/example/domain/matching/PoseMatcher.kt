@@ -30,7 +30,7 @@ import kotlin.math.min
  * Evaluates pose alignment geometry ONLY — never body shape or appearance.
  */
 class PoseMatcher(
-    private val minVisibility: Float = 0.50f,
+    private val minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
     private val emaAlpha: Float = 0.30f,
     private val angleWeight: Float = 0.58f,
     private val relativePosWeight: Float = 0.28f,
@@ -71,8 +71,8 @@ class PoseMatcher(
             LandmarkIndices.CORE_UPPER
         }
 
-        val missing = required.filter { detectedRaw[it].visibility < minVisibility }
-        val avgConfidence = required.map { detectedRaw[it].visibility }.average().toFloat()
+        val missing = required.filter { HumanPresenceValidator.effectiveConfidence(detectedRaw[it]) < minVisibility }
+        val avgConfidence = required.map { HumanPresenceValidator.effectiveConfidence(detectedRaw[it]) }.average().toFloat()
 
         // Gate inaccurate scores when too many required landmarks are missing or low-confidence.
         val maxAllowedMissing = if (referencePose.framing == PoseFraming.FULL_BODY) 2 else 1
@@ -195,7 +195,10 @@ class PoseMatcher(
 
         for (spec in jointSpecs) {
             val detA = det[spec.a]; val detB = det[spec.b]; val detC = det[spec.c]
-            if (detA.visibility < minVisibility || detB.visibility < minVisibility || detC.visibility < minVisibility) {
+            if (HumanPresenceValidator.effectiveConfidence(detA) < minVisibility ||
+                HumanPresenceValidator.effectiveConfidence(detB) < minVisibility ||
+                HumanPresenceValidator.effectiveConfidence(detC) < minVisibility
+            ) {
                 continue
             }
             val detAngle = jointAngleDeg(detA, detB, detC)
@@ -245,7 +248,7 @@ class PoseMatcher(
         var posSum = 0f
         var posCount = 0
         for (idx in posIndices) {
-            if (det[idx].visibility < minVisibility) continue
+            if (HumanPresenceValidator.effectiveConfidence(det[idx]) < minVisibility) continue
             val d = dist2D(det[idx], ref[idx])
             posSum += exp(-((d / 0.65f) * (d / 0.65f))).toFloat()
             posCount++
@@ -311,7 +314,8 @@ class PoseMatcher(
                 x = (lm.x - midHipX) / torsoLen,
                 y = (lm.y - midHipY) / torsoLen,
                 z = lm.z / torsoLen,
-                visibility = lm.visibility
+                visibility = lm.visibility,
+                presence = lm.presence
             )
         }
     }

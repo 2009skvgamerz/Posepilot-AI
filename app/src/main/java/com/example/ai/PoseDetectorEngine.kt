@@ -168,9 +168,9 @@ class PoseDetectorEngine(
                     .setBaseOptions(baseOptions)
                     .setRunningMode(RunningMode.LIVE_STREAM)
                     .setNumPoses(activeMaxPoses)
-                    .setMinPoseDetectionConfidence(0.50f)
-                    .setMinPosePresenceConfidence(0.50f)
-                    .setMinTrackingConfidence(0.50f)
+                    .setMinPoseDetectionConfidence(0.70f)
+                    .setMinPosePresenceConfidence(0.70f)
+                    .setMinTrackingConfidence(0.65f)
                     .setResultListener { result: PoseLandmarkerResult, inputImage ->
                         try {
                             val inferenceMs = (SystemClock.uptimeMillis() - lastStartUptimeMs).coerceAtLeast(0L)
@@ -180,7 +180,8 @@ class PoseDetectorEngine(
                                         x = lm.x(),
                                         y = lm.y(),
                                         z = lm.z(),
-                                        visibility = lm.visibility().orElse(1f)
+                                        visibility = lm.visibility().orElse(0f),
+                                        presence = lm.presence().orElse(0f)
                                     )
                                 }
                             }
@@ -326,8 +327,8 @@ class PoseDetectorEngine(
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.IMAGE)
                 .setNumPoses(1)
-                .setMinPoseDetectionConfidence(0.45f)
-                .setMinPosePresenceConfidence(0.45f)
+                .setMinPoseDetectionConfidence(0.60f)
+                .setMinPosePresenceConfidence(0.60f)
                 .build()
 
             PoseLandmarker.createFromOptions(context, options).use { detector ->
@@ -340,7 +341,8 @@ class PoseDetectorEngine(
                         x = lm.x(),
                         y = lm.y(),
                         z = lm.z(),
-                        visibility = lm.visibility().orElse(1f)
+                        visibility = lm.visibility().orElse(0f),
+                        presence = lm.presence().orElse(0f)
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package com.example.domain.photography
 
+import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.model.CompositionMetrics
 import com.example.domain.model.LandmarkIndices
 import com.example.domain.model.PoseLandmark
@@ -15,7 +16,7 @@ object CompositionAnalyzer {
         landmarks: List<PoseLandmark>?,
         meanLuminance: Float,
         horizonRollDeg: Float,
-        minVisibility: Float = 0.45f
+        minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE
     ): CompositionMetrics {
         val brightnessStatus = when {
             meanLuminance < 48f -> "Very Dark"
@@ -44,7 +45,7 @@ object CompositionAnalyzer {
         }
 
         val visible = landmarks.filterIndexed { idx, lm ->
-            idx in LandmarkIndices.CORE_FULL && lm.visibility >= minVisibility
+            idx in LandmarkIndices.CORE_FULL && HumanPresenceValidator.effectiveConfidence(lm) >= minVisibility
         }
         if (visible.size < 4) {
             return CompositionMetrics(
@@ -67,14 +68,15 @@ object CompositionAnalyzer {
         val centerX = (left + right) * 0.5f
         val horizontalOffset = centerX - 0.5f
 
-        val headCutOff = landmarks[LandmarkIndices.NOSE].visibility >= minVisibility &&
+        val headCutOff = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.NOSE]) >= minVisibility &&
             landmarks[LandmarkIndices.NOSE].y < 0.055f
 
-        val feetVisible = landmarks[LandmarkIndices.LEFT_ANKLE].visibility >= minVisibility ||
-            landmarks[LandmarkIndices.RIGHT_ANKLE].visibility >= minVisibility
+        val lAnkleConf = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.LEFT_ANKLE])
+        val rAnkleConf = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.RIGHT_ANKLE])
+        val feetVisible = lAnkleConf >= minVisibility || rAnkleConf >= minVisibility
         val feetBottom = maxOf(
-            if (landmarks[LandmarkIndices.LEFT_ANKLE].visibility >= minVisibility) landmarks[LandmarkIndices.LEFT_ANKLE].y else 0f,
-            if (landmarks[LandmarkIndices.RIGHT_ANKLE].visibility >= minVisibility) landmarks[LandmarkIndices.RIGHT_ANKLE].y else 0f
+            if (lAnkleConf >= minVisibility) landmarks[LandmarkIndices.LEFT_ANKLE].y else 0f,
+            if (rAnkleConf >= minVisibility) landmarks[LandmarkIndices.RIGHT_ANKLE].y else 0f
         )
         val feetCutOff = feetVisible && feetBottom > 0.945f
 
