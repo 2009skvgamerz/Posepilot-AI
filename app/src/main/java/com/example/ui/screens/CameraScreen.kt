@@ -182,18 +182,22 @@ fun CameraScreen(
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     horizonTracker.stop()
-                    viewModel.stopAiPipeline()
                     viewModel.cameraManager.release()
+                    viewModel.stopAiPipeline()
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (hasCameraPermission && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.startAiPipeline()
+            horizonTracker.start()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             horizonTracker.stop()
-            viewModel.stopAiPipeline()
             viewModel.cameraManager.release()
+            viewModel.stopAiPipeline()
         }
     }
 

@@ -3,6 +3,7 @@ package com.example.camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.util.Size
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -23,6 +24,7 @@ import com.example.domain.model.ImageQualityOption
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -43,14 +45,16 @@ data class AnalyzedFrame(
 
 /**
  * Manages CameraX Preview, Max-Quality ImageCapture (without overlays burned in),
- * and decoupled ImageAnalysis feeding MediaPipe Pose Landmarker.
+ * and decoupled, crash-safe ImageAnalysis feeding MediaPipe Pose Landmarker.
  */
 class CameraManager(private val context: Context) {
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var activeCamera: Camera? = null
     private var imageCapture: ImageCapture? = null
+    private var imageAnalysis: ImageAnalysis? = null
     private var analysisExecutor: ExecutorService? = null
+    private val isReleased = AtomicBoolean(false)
 
     @Volatile
     var latestFrameMetrics: BestShotMetrics? = null
@@ -70,8 +74,10 @@ class CameraManager(private val context: Context) {
         onFrameAnalyzed: (AnalyzedFrame) -> Unit,
         onError: (String) -> Unit
     ) {
+        isReleased.set(false)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            if (isReleased.get()) return@addListener
             runCatching {
                 val provider = future.get()
                 cameraProvider = provider
@@ -92,6 +98,17 @@ class CameraManager(private val context: Context) {
                     .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                     .build()
 
+                // Keep analysis lightweight (~480x640) for fast, cool AI inference and low memory.
+                val analysisResolutionSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(640, 480),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+
                 val preview = Preview.Builder()
                     .setResolutionSelector(photoResolutionSelector)
                     .build()
@@ -109,12 +126,16 @@ class CameraManager(private val context: Context) {
                 imageCapture = capture
 
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(analysisResolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
+                imageAnalysis = analysis
 
                 if (analysisExecutor == null || analysisExecutor?.isShutdown == true) {
-                    analysisExecutor = Executors.newSingleThreadExecutor()
+                    analysisExecutor = Executors.newSingleThreadExecutor { runnable ->
+                        Thread(runnable, "posepilot-analysis").apply { isDaemon = true }
+                    }
                 }
                 val executor = analysisExecutor!!
 
@@ -172,20 +193,89 @@ class CameraManager(private val context: Context) {
         )
     }
 
+    /**
+     * Converts RGBA_8888 ImageProxy to an ARGB_8888 Bitmap safely in pure Kotlin/Java
+     * (handling arbitrary rowStride padding without relying on native YUV converter libs).
+     */
+    private fun rgbaProxyToBitmap(proxy: ImageProxy): Bitmap? {
+        val plane = proxy.planes.firstOrNull() ?: return null
+        val buffer = plane.buffer.duplicate()
+        buffer.rewind()
+
+        val width = proxy.width
+        val height = proxy.height
+        if (width <= 0 || height <= 0) return null
+
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride <= 0 || rowStride < width * pixelStride) return null
+
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        if (rowStride == width * pixelStride && pixelStride == 4) {
+            if (buffer.remaining() < width * height * 4) {
+                bitmap.recycle()
+                return null
+            }
+            bitmap.copyPixelsFromBuffer(buffer)
+        } else {
+            val rowData = ByteArray(rowStride)
+            val pixels = IntArray(width)
+            for (y in 0 until height) {
+                if (buffer.remaining() < width * pixelStride) break
+                val bytesToRead = minOf(rowStride, buffer.remaining())
+                buffer.get(rowData, 0, bytesToRead)
+                var src = 0
+                var dst = 0
+                for (x in 0 until width) {
+                    if (src + 3 < bytesToRead) {
+                        val r = rowData[src].toInt() and 0xFF
+                        val g = rowData[src + 1].toInt() and 0xFF
+                        val b = rowData[src + 2].toInt() and 0xFF
+                        val a = rowData[src + 3].toInt() and 0xFF
+                        pixels[x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                    src += pixelStride
+                    dst += 4
+                }
+                bitmap.setPixels(pixels, 0, width, 0, y, width, 1)
+            }
+        }
+        return bitmap
+    }
+
     private fun processImageProxy(
         proxy: ImageProxy,
         onFrameAnalyzed: (AnalyzedFrame) -> Unit
     ) {
+        if (isReleased.get()) {
+            proxy.close()
+            return
+        }
         try {
-            val bitmap = proxy.toBitmap()
+            val rawBitmap = rgbaProxyToBitmap(proxy) ?: return
             val rotation = proxy.imageInfo.rotationDegrees
-            val upright = if (rotation != 0) {
-                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
-                    if (it !== bitmap) bitmap.recycle()
+
+            // Cap analysis bitmap at max 480px so MediaPipe inference stays fast & safe on emulators/budget phones.
+            val maxDim = 480
+            val scale = if (rawBitmap.width > maxDim || rawBitmap.height > maxDim) {
+                maxDim.toFloat() / maxOf(rawBitmap.width, rawBitmap.height).toFloat()
+            } else 1f
+
+            val upright = if (rotation != 0 || scale < 1f) {
+                val matrix = Matrix().apply {
+                    if (scale < 1f) postScale(scale, scale)
+                    if (rotation != 0) postRotate(rotation.toFloat())
+                }
+                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true).also {
+                    if (it !== rawBitmap) rawBitmap.recycle()
                 }
             } else {
-                bitmap
+                rawBitmap
+            }
+
+            if (isReleased.get()) {
+                upright.recycle()
+                return
             }
 
             // Downsample to a lightweight 64x64 luma grid for fast brightness + sharpness checks.
@@ -211,15 +301,17 @@ class CameraManager(private val context: Context) {
             latestMeanLuminance = mean
             latestFrameMetrics = BestShotEvaluator.evaluate(luma, gridW, gridH)
 
-            onFrameAnalyzed(
-                AnalyzedFrame(
-                    bitmap = upright,
-                    meanLuminance = mean,
-                    lumaGrid = luma,
-                    lumaWidth = gridW,
-                    lumaHeight = gridH
+            if (!isReleased.get()) {
+                onFrameAnalyzed(
+                    AnalyzedFrame(
+                        bitmap = upright,
+                        meanLuminance = mean,
+                        lumaGrid = luma,
+                        lumaWidth = gridW,
+                        lumaHeight = gridH
+                    )
                 )
-            )
+            }
         } catch (_: Throwable) {
             // Skip malformed frame safely without crashing the preview pipeline.
         } finally {
@@ -228,10 +320,14 @@ class CameraManager(private val context: Context) {
     }
 
     fun release() {
+        isReleased.set(true)
+        runCatching { imageAnalysis?.clearAnalyzer() }
+        imageAnalysis = null
         runCatching { cameraProvider?.unbindAll() }
         activeCamera = null
         imageCapture = null
-        analysisExecutor?.shutdownNow()
+        // Use graceful shutdown() instead of shutdownNow() so native JNI calls never get interrupted mid-flight.
+        analysisExecutor?.shutdown()
         analysisExecutor = null
     }
 }

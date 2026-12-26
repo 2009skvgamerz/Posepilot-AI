@@ -88,24 +88,33 @@ class CameraViewModel(
     @Volatile
     private var currentPrefs: AppPreferences = AppPreferences()
 
+    @Volatile
+    private var isAiActive = false
+
+    private var hasAppliedInitialPrefs = false
     private var countdownJobRunning = false
 
     fun applyInitialPreferences(prefs: AppPreferences, preselectedPose: PoseDefinition?) {
         currentPrefs = prefs
-        _uiState.update { state ->
-            state.copy(
-                useFrontCamera = if (state.activePose == null) prefs.defaultUseFrontCamera else state.useFrontCamera,
-                showGrid = prefs.gridVisible,
-                guidanceEnabled = prefs.guidanceEnabled,
-                voiceEnabled = prefs.voiceEnabled,
-                autoCaptureEnabled = prefs.autoCaptureEnabled,
-                timerSeconds = prefs.defaultTimerSeconds,
-                overlayTransform = state.overlayTransform.copy(
-                    style = prefs.overlayStyle,
-                    opacity = prefs.overlayOpacity
-                ),
-                activePose = preselectedPose ?: state.activePose
-            )
+        if (!hasAppliedInitialPrefs) {
+            hasAppliedInitialPrefs = true
+            _uiState.update { state ->
+                state.copy(
+                    useFrontCamera = prefs.defaultUseFrontCamera,
+                    showGrid = prefs.gridVisible,
+                    guidanceEnabled = prefs.guidanceEnabled,
+                    voiceEnabled = prefs.voiceEnabled,
+                    autoCaptureEnabled = prefs.autoCaptureEnabled,
+                    timerSeconds = prefs.defaultTimerSeconds,
+                    overlayTransform = state.overlayTransform.copy(
+                        style = prefs.overlayStyle,
+                        opacity = prefs.overlayOpacity
+                    ),
+                    activePose = preselectedPose ?: state.activePose
+                )
+            }
+        } else if (preselectedPose != null && _uiState.value.activePose?.id != preselectedPose.id) {
+            selectPose(preselectedPose)
         }
         container.voiceCoach.applyConfig(
             localeTag = prefs.speechLanguageTag,
@@ -115,6 +124,7 @@ class CameraViewModel(
     }
 
     fun startAiPipeline(maxPoses: Int = if (_uiState.value.mode == CameraMode.GROUP) 4 else 1) {
+        isAiActive = true
         container.poseDetectorEngine.startThermalMonitoring { throttled ->
             _uiState.update { it.copy(isThermallyThrottled = throttled) }
         }
@@ -127,11 +137,14 @@ class CameraViewModel(
                     _uiState.update { it.copy(errorBanner = msg) }
                 }
             )
-            _uiState.update { it.copy(modelStatus = status) }
+            if (isAiActive) {
+                _uiState.update { it.copy(modelStatus = status) }
+            }
         }
     }
 
     fun stopAiPipeline() {
+        isAiActive = false
         container.poseDetectorEngine.stopThermalMonitoring()
         container.poseDetectorEngine.closeLive()
         container.voiceCoach.stop()
@@ -142,6 +155,7 @@ class CameraViewModel(
 
     fun onFrameAnalyzed(frame: AnalyzedFrame) {
         latestLuminance = frame.meanLuminance
+        if (!isAiActive) return
         if (_uiState.value.modelStatus is ModelStatus.Ready) {
             container.poseDetectorEngine.detectLiveAsync(
                 bitmap = frame.bitmap,
@@ -170,6 +184,7 @@ class CameraViewModel(
     }
 
     private fun onPoseDetected(detection: LivePoseDetection) {
+        if (!isAiActive) return
         val state = _uiState.value
         val nowMs = System.currentTimeMillis()
         val lowLight = latestLuminance < 58f
