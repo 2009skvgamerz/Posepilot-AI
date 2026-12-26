@@ -2,7 +2,9 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.FrameGate
 import com.example.ai.LivePoseDetection
+import com.example.ai.ThermalLevel
 import com.example.camera.AnalyzedFrame
 import com.example.camera.CameraCapabilities
 import com.example.camera.CameraManager
@@ -57,6 +59,7 @@ data class CameraUiState(
     val burstEnabled: Boolean = false,
     val modelStatus: ModelStatus = ModelStatus.Loading,
     val isThermallyThrottled: Boolean = false,
+    val thermalLevel: ThermalLevel = ThermalLevel.NORMAL,
     val lastCapturedPath: String? = null,
     val errorBanner: String? = null,
     val successToast: String? = null,
@@ -79,12 +82,24 @@ data class LivePoseUiState(
         recommendedCorrection = HumanPresenceValidator.NO_PERSON_MESSAGE
     ),
     val warningJointIndices: Set<Int> = emptySet(),
-    val coachInstruction: String = HumanPresenceValidator.NO_PERSON_MESSAGE,
+    val coachInstruction: String = HumanPresenceValidator.noPersonHint(
+        lowLight = false,
+        mode = CameraMode.POSE_COACH,
+        activeFraming = null
+    ),
     val composition: CompositionMetrics = CompositionMetrics(
-        primaryTip = HumanPresenceValidator.NO_PERSON_MESSAGE
+        primaryTip = HumanPresenceValidator.noPersonHint(
+            lowLight = false,
+            mode = CameraMode.PHOTOGRAPHER,
+            activeFraming = null
+        )
     ),
     val multiPerson: MultiPersonResult = MultiPersonResult(
-        statusMessage = HumanPresenceValidator.NO_PERSON_MESSAGE
+        statusMessage = HumanPresenceValidator.noPersonHint(
+            lowLight = false,
+            mode = CameraMode.GROUP,
+            activeFraming = null
+        )
     ),
     val autoCaptureProgress: Float = 0f,
     val autoCaptureArmed: Boolean = false
@@ -152,8 +167,13 @@ class CameraViewModel(
 
     fun startAiPipeline(maxPoses: Int = if (_uiState.value.mode == CameraMode.GROUP) 4 else 1) {
         isAiActive = true
-        container.poseDetectorEngine.startThermalMonitoring { throttled ->
-            _uiState.update { it.copy(isThermallyThrottled = throttled) }
+        container.poseDetectorEngine.startThermalMonitoring { level ->
+            _uiState.update {
+                it.copy(
+                    thermalLevel = level,
+                    isThermallyThrottled = level != ThermalLevel.NORMAL
+                )
+            }
         }
         viewModelScope.launch {
             _uiState.update { it.copy(modelStatus = ModelStatus.Loading) }
@@ -197,8 +217,13 @@ class CameraViewModel(
         latestLuminance = meanLuminance
         if (!isAiActive) return
         if (_uiState.value.modelStatus !is ModelStatus.Ready && _uiState.value.mode == CameraMode.PHOTOGRAPHER) {
+            val hint = HumanPresenceValidator.noPersonHint(
+                lowLight = latestLuminance < 58f,
+                mode = CameraMode.PHOTOGRAPHER,
+                activeFraming = null
+            )
             val comp = CompositionAnalyzer.analyze(null, latestLuminance, latestHorizonRollDeg)
-                .copy(primaryTip = HumanPresenceValidator.NO_PERSON_MESSAGE)
+                .copy(primaryTip = hint)
             _liveState.update { it.copy(composition = comp) }
         }
     }
@@ -227,7 +252,13 @@ class CameraViewModel(
                 horizonRollDeg = rollDeg
             )
             val comp = if (validLandmarks == null) {
-                rawComp.copy(primaryTip = HumanPresenceValidator.NO_PERSON_MESSAGE)
+                rawComp.copy(
+                    primaryTip = HumanPresenceValidator.noPersonHint(
+                        lowLight = latestLuminance < 58f,
+                        mode = CameraMode.PHOTOGRAPHER,
+                        activeFraming = null
+                    )
+                )
             } else {
                 rawComp
             }
@@ -242,9 +273,14 @@ class CameraViewModel(
         val lowLight = latestLuminance < 58f
         val expected = state.activePose?.expectedPeople?.coerceAtLeast(2) ?: 2
 
-        // Validate every detected candidate before temporal confirmation across all camera modes.
+        // Validate every detected candidate before adaptive temporal confirmation across all camera modes.
         val validPoses = HumanPresenceValidator.filterValidPoses(detection.poses)
-        val confirmedPoses = humanPresenceTracker.update(validPoses)
+        val effectiveFps = FrameGate.effectiveFps(
+            performanceMode = currentPrefs.performanceMode,
+            thermalLevel = container.poseDetectorEngine.thermalLevel
+        )
+        val confirmFrames = FrameGate.confirmFramesForFps(effectiveFps)
+        val confirmedPoses = humanPresenceTracker.update(validPoses, confirmFrames)
 
         if (confirmedPoses.isEmpty()) {
             val hadValidPerson = _liveState.value.hasValidPerson
@@ -253,9 +289,14 @@ class CameraViewModel(
             }
             poseMatcher.resetSmoothing()
             autoCaptureController.reset()
+            val hint = HumanPresenceValidator.noPersonHint(
+                lowLight = lowLight,
+                mode = state.mode,
+                activeFraming = state.activePose?.framing
+            )
             val noPersonMatch = PoseMatchResult(
                 stage = AlignmentStage.NO_SUBJECT,
-                recommendedCorrection = HumanPresenceValidator.NO_PERSON_MESSAGE,
+                recommendedCorrection = hint,
                 lowLightWarning = lowLight
             )
             val coach = coachEngine.process(noPersonMatch, nowMs)
@@ -263,7 +304,13 @@ class CameraViewModel(
                 landmarks = null,
                 meanLuminance = latestLuminance,
                 horizonRollDeg = latestHorizonRollDeg
-            ).copy(primaryTip = HumanPresenceValidator.NO_PERSON_MESSAGE)
+            ).copy(
+                primaryTip = HumanPresenceValidator.noPersonHint(
+                    lowLight = lowLight,
+                    mode = CameraMode.PHOTOGRAPHER,
+                    activeFraming = null
+                )
+            )
 
             _liveState.update {
                 it.copy(
@@ -282,7 +329,11 @@ class CameraViewModel(
                         expectedCount = expected,
                         boxes = emptyList(),
                         clippedCount = 0,
-                        statusMessage = HumanPresenceValidator.NO_PERSON_MESSAGE
+                        statusMessage = HumanPresenceValidator.noPersonHint(
+                            lowLight = lowLight,
+                            mode = CameraMode.GROUP,
+                            activeFraming = null
+                        )
                     ),
                     autoCaptureProgress = 0f,
                     autoCaptureArmed = false
@@ -296,11 +347,8 @@ class CameraViewModel(
         // Experimental multi-person tracking path (Group Mode only)
         if (state.mode == CameraMode.GROUP) {
             val boxes = confirmedPoses.mapNotNull { person ->
-                val vis = person.filterIndexed { i, lm ->
-                    i in LandmarkIndices.CORE_FULL &&
-                        HumanPresenceValidator.effectiveConfidence(lm) >= HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE
-                }
-                if (vis.size < 5) return@mapNotNull null
+                val vis = HumanPresenceValidator.boxAnchorLandmarks(person)
+                if (vis.size < 4) return@mapNotNull null
                 NormalizedRect(
                     left = vis.minOf { it.x }.coerceIn(0f, 1f),
                     top = vis.minOf { it.y }.coerceIn(0f, 1f),
@@ -429,12 +477,25 @@ class CameraViewModel(
         poseMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
-        val expected = _uiState.value.activePose?.expectedPeople?.coerceAtLeast(2) ?: 2
+        val state = _uiState.value
+        val lowLight = latestLuminance < 58f
+        val expected = state.activePose?.expectedPeople?.coerceAtLeast(2) ?: 2
+        val hint = HumanPresenceValidator.noPersonHint(
+            lowLight = lowLight,
+            mode = state.mode,
+            activeFraming = state.activePose?.framing
+        )
         val noPersonComp = CompositionAnalyzer.analyze(
             landmarks = null,
             meanLuminance = latestLuminance,
             horizonRollDeg = latestHorizonRollDeg
-        ).copy(primaryTip = HumanPresenceValidator.NO_PERSON_MESSAGE)
+        ).copy(
+            primaryTip = HumanPresenceValidator.noPersonHint(
+                lowLight = lowLight,
+                mode = CameraMode.PHOTOGRAPHER,
+                activeFraming = null
+            )
+        )
         _liveState.update {
             it.copy(
                 liveLandmarks = emptyList(),
@@ -444,17 +505,21 @@ class CameraViewModel(
                 hasValidPerson = false,
                 matchResult = PoseMatchResult(
                     stage = AlignmentStage.NO_SUBJECT,
-                    recommendedCorrection = HumanPresenceValidator.NO_PERSON_MESSAGE
+                    recommendedCorrection = hint
                 ),
                 warningJointIndices = emptySet(),
-                coachInstruction = HumanPresenceValidator.NO_PERSON_MESSAGE,
+                coachInstruction = hint,
                 composition = noPersonComp,
                 multiPerson = MultiPersonResult(
                     detectedCount = 0,
                     expectedCount = expected,
                     boxes = emptyList(),
                     clippedCount = 0,
-                    statusMessage = HumanPresenceValidator.NO_PERSON_MESSAGE
+                    statusMessage = HumanPresenceValidator.noPersonHint(
+                        lowLight = lowLight,
+                        mode = CameraMode.GROUP,
+                        activeFraming = null
+                    )
                 ),
                 autoCaptureProgress = 0f,
                 autoCaptureArmed = false

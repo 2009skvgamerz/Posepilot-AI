@@ -26,24 +26,42 @@ data class LivePoseDetection(
     val inferenceTimeMs: Long
 )
 
+enum class ThermalLevel {
+    NORMAL,
+    MODERATE,
+    SEVERE
+}
+
 /**
  * Pure Kotlin frame gating logic shared between pre-decode skipping and submission.
- * Enforces target FPS, thermal throttling cap, and single in-flight backpressure timeout.
+ * Enforces target FPS, tiered thermal throttling caps, and single in-flight backpressure timeout.
  */
 object FrameGate {
     const val IN_FLIGHT_TIMEOUT_MS = 2500L
+    const val THERMAL_MODERATE_FPS_CAP = 10
     const val THERMAL_FPS_CAP = 6
 
     fun effectiveFps(performanceMode: PerformanceMode, thermallyThrottled: Boolean): Int {
-        return if (thermallyThrottled) {
-            minOf(performanceMode.targetFps, THERMAL_FPS_CAP)
-        } else {
-            performanceMode.targetFps
+        return effectiveFps(
+            performanceMode = performanceMode,
+            thermalLevel = if (thermallyThrottled) ThermalLevel.SEVERE else ThermalLevel.NORMAL
+        )
+    }
+
+    fun effectiveFps(performanceMode: PerformanceMode, thermalLevel: ThermalLevel): Int {
+        return when (thermalLevel) {
+            ThermalLevel.NORMAL -> performanceMode.targetFps
+            ThermalLevel.MODERATE -> minOf(performanceMode.targetFps, THERMAL_MODERATE_FPS_CAP)
+            ThermalLevel.SEVERE -> minOf(performanceMode.targetFps, THERMAL_FPS_CAP)
         }
     }
 
     fun minIntervalMs(performanceMode: PerformanceMode, thermallyThrottled: Boolean): Long {
         return 1000L / effectiveFps(performanceMode, thermallyThrottled).coerceAtLeast(1)
+    }
+
+    fun minIntervalMs(performanceMode: PerformanceMode, thermalLevel: ThermalLevel): Long {
+        return 1000L / effectiveFps(performanceMode, thermalLevel).coerceAtLeast(1)
     }
 
     fun canSubmitFrame(
@@ -54,9 +72,31 @@ object FrameGate {
         performanceMode: PerformanceMode,
         thermallyThrottled: Boolean
     ): Boolean {
-        if (nowMs - lastSubmitMs < minIntervalMs(performanceMode, thermallyThrottled)) return false
+        return canSubmitFrame(
+            nowMs = nowMs,
+            lastSubmitMs = lastSubmitMs,
+            isInFlight = isInFlight,
+            lastStartUptimeMs = lastStartUptimeMs,
+            performanceMode = performanceMode,
+            thermalLevel = if (thermallyThrottled) ThermalLevel.SEVERE else ThermalLevel.NORMAL
+        )
+    }
+
+    fun canSubmitFrame(
+        nowMs: Long,
+        lastSubmitMs: Long,
+        isInFlight: Boolean,
+        lastStartUptimeMs: Long,
+        performanceMode: PerformanceMode,
+        thermalLevel: ThermalLevel
+    ): Boolean {
+        if (nowMs - lastSubmitMs < minIntervalMs(performanceMode, thermalLevel)) return false
         if (isInFlight && nowMs - lastStartUptimeMs <= IN_FLIGHT_TIMEOUT_MS) return false
         return true
+    }
+
+    fun confirmFramesForFps(effectiveFps: Int): Int {
+        return if (effectiveFps <= 7) 2 else 3
     }
 }
 
@@ -99,20 +139,35 @@ class PoseDetectorEngine(
     private var lastBitmapRef: Bitmap? = null
 
     @Volatile
-    var isThermallyThrottled: Boolean = false
+    var thermalLevel: ThermalLevel = ThermalLevel.NORMAL
         private set
+
+    val isThermallyThrottled: Boolean
+        get() = thermalLevel != ThermalLevel.NORMAL
 
     private var thermalListener: Any? = null
 
     @Synchronized
-    fun startThermalMonitoring(onThrottledChanged: (Boolean) -> Unit = {}) {
+    fun startThermalMonitoring(onThermalLevelChanged: (ThermalLevel) -> Unit = {}) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener == null) {
             val pm = context.getSystemService(PowerManager::class.java) ?: return
+            fun mapStatus(status: Int): ThermalLevel = when {
+                status >= PowerManager.THERMAL_STATUS_SEVERE -> ThermalLevel.SEVERE
+                status >= PowerManager.THERMAL_STATUS_MODERATE -> ThermalLevel.MODERATE
+                else -> ThermalLevel.NORMAL
+            }
+            val initialLevel = runCatching { mapStatus(pm.currentThermalStatus) }
+                .getOrDefault(ThermalLevel.NORMAL)
+            if (initialLevel != thermalLevel) {
+                thermalLevel = initialLevel
+            }
+            onThermalLevelChanged(thermalLevel)
+
             val listener = PowerManager.OnThermalStatusChangedListener { status ->
-                val throttled = status >= PowerManager.THERMAL_STATUS_MODERATE
-                if (throttled != isThermallyThrottled) {
-                    isThermallyThrottled = throttled
-                    onThrottledChanged(throttled)
+                val next = mapStatus(status)
+                if (next != thermalLevel) {
+                    thermalLevel = next
+                    onThermalLevelChanged(next)
                 }
             }
             runCatching {
@@ -233,7 +288,7 @@ class PoseDetectorEngine(
             isInFlight = isProcessingFrame.get(),
             lastStartUptimeMs = lastStartUptimeMs,
             performanceMode = performanceMode,
-            thermallyThrottled = isThermallyThrottled
+            thermalLevel = thermalLevel
         )
     }
 
@@ -249,7 +304,7 @@ class PoseDetectorEngine(
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         if (liveLandmarker == null) return false
 
-        val minIntervalMs = FrameGate.minIntervalMs(performanceMode, isThermallyThrottled)
+        val minIntervalMs = FrameGate.minIntervalMs(performanceMode, thermalLevel)
         if (nowMs - lastFrameSubmitMs < minIntervalMs) {
             return false
         }

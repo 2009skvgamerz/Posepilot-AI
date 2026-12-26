@@ -222,4 +222,102 @@ class HumanPresenceTests {
         val comp = CompositionAnalyzer.analyze(highVisLowPresence, meanLuminance = 128f, horizonRollDeg = 0f)
         assertFalse(comp.hasSubject)
     }
+
+    private fun closeUpSelfiePose(
+        confidence: Float = 0.88f,
+        sideways: Boolean = false
+    ): List<PoseLandmark> {
+        val hidden = PoseLandmark(0.5f, 0.5f, 0f, visibility = 0.05f, presence = 0.05f)
+        val pts = MutableList(33) { hidden }
+        if (!sideways) {
+            pts[LandmarkIndices.NOSE] = PoseLandmark(0.50f, 0.44f, 0f, confidence, confidence)
+            pts[LandmarkIndices.LEFT_EYE] = PoseLandmark(0.57f, 0.36f, 0f, confidence, confidence)
+            pts[LandmarkIndices.RIGHT_EYE] = PoseLandmark(0.43f, 0.36f, 0f, confidence, confidence)
+            pts[LandmarkIndices.LEFT_EAR] = PoseLandmark(0.66f, 0.40f, 0f, confidence, confidence)
+            pts[LandmarkIndices.RIGHT_EAR] = PoseLandmark(0.34f, 0.40f, 0f, confidence, confidence)
+            pts[LandmarkIndices.LEFT_SHOULDER] = PoseLandmark(0.88f, 0.92f, 0f, confidence, confidence)
+            pts[LandmarkIndices.RIGHT_SHOULDER] = PoseLandmark(0.12f, 0.92f, 0f, confidence, confidence)
+        } else {
+            // Rotated ~90 degrees sideways (head left, shoulders right)
+            pts[LandmarkIndices.NOSE] = PoseLandmark(0.40f, 0.50f, 0f, confidence, confidence)
+            pts[LandmarkIndices.LEFT_EYE] = PoseLandmark(0.32f, 0.43f, 0f, confidence, confidence)
+            pts[LandmarkIndices.RIGHT_EYE] = PoseLandmark(0.32f, 0.57f, 0f, confidence, confidence)
+            pts[LandmarkIndices.LEFT_EAR] = PoseLandmark(0.36f, 0.34f, 0f, confidence, confidence)
+            pts[LandmarkIndices.RIGHT_EAR] = PoseLandmark(0.36f, 0.66f, 0f, confidence, confidence)
+            pts[LandmarkIndices.LEFT_SHOULDER] = PoseLandmark(0.85f, 0.14f, 0f, confidence, confidence)
+            pts[LandmarkIndices.RIGHT_SHOULDER] = PoseLandmark(0.85f, 0.86f, 0f, confidence, confidence)
+        }
+        return pts
+    }
+
+    @Test
+    fun validator_acceptsUprightAndSidewaysCloseUpSelfies() {
+        val upright = closeUpSelfiePose()
+        val uprightRes = HumanPresenceValidator.validate(upright)
+        assertTrue("Upright close-up selfie should be accepted: ${uprightRes.reason}", uprightRes.isValid)
+        assertTrue(uprightRes.isCloseUpUpperBody)
+        assertTrue(HumanPresenceValidator.isUpperBodyOnly(upright))
+        assertTrue(HumanPresenceValidator.boxAnchorLandmarks(upright).size >= 5)
+
+        val sideways = closeUpSelfiePose(sideways = true)
+        val sidewaysRes = HumanPresenceValidator.validate(sideways)
+        assertTrue("Sideways close-up selfie should be accepted: ${sidewaysRes.reason}", sidewaysRes.isValid)
+        assertTrue(sidewaysRes.isCloseUpUpperBody)
+    }
+
+    @Test
+    fun validator_rejectsLowConfidenceOrMalformedCloseUps() {
+        // Below close-up confidence floor (0.68)
+        assertFalse(HumanPresenceValidator.validate(closeUpSelfiePose(confidence = 0.60f)).isValid)
+
+        // Missing secondary face anchors (only nose + shoulders)
+        val noseOnly = closeUpSelfiePose().toMutableList()
+        noseOnly[LandmarkIndices.LEFT_EYE] = PoseLandmark(0.5f, 0.5f, 0f, 0.1f, 0.1f)
+        noseOnly[LandmarkIndices.RIGHT_EYE] = PoseLandmark(0.5f, 0.5f, 0f, 0.1f, 0.1f)
+        noseOnly[LandmarkIndices.LEFT_EAR] = PoseLandmark(0.5f, 0.5f, 0f, 0.1f, 0.1f)
+        noseOnly[LandmarkIndices.RIGHT_EAR] = PoseLandmark(0.5f, 0.5f, 0f, 0.1f, 0.1f)
+        assertFalse(HumanPresenceValidator.validate(noseOnly).isValid)
+
+        // Inverted eyes (placed below nose toward shoulders)
+        val invertedEyes = closeUpSelfiePose().toMutableList()
+        invertedEyes[LandmarkIndices.LEFT_EYE] = PoseLandmark(0.57f, 0.65f, 0f, 0.9f, 0.9f)
+        invertedEyes[LandmarkIndices.RIGHT_EYE] = PoseLandmark(0.43f, 0.65f, 0f, 0.9f, 0.9f)
+        assertFalse(HumanPresenceValidator.validate(invertedEyes).isValid)
+
+        // Edge-jammed close-up face
+        val edgeFace = closeUpSelfiePose().map { lm ->
+            lm.copy(x = (lm.x + 0.48f).coerceAtMost(1.05f))
+        }
+        assertFalse(HumanPresenceValidator.validate(edgeFace).isValid)
+    }
+
+    @Test
+    fun frameGate_supportsTieredThermalsAndAdaptiveConfirmFrames() {
+        assertEquals(24, com.example.ai.FrameGate.effectiveFps(com.example.domain.model.PerformanceMode.PERFORMANCE, com.example.ai.ThermalLevel.NORMAL))
+        assertEquals(10, com.example.ai.FrameGate.effectiveFps(com.example.domain.model.PerformanceMode.PERFORMANCE, com.example.ai.ThermalLevel.MODERATE))
+        assertEquals(6, com.example.ai.FrameGate.effectiveFps(com.example.domain.model.PerformanceMode.PERFORMANCE, com.example.ai.ThermalLevel.SEVERE))
+        assertEquals(7, com.example.ai.FrameGate.effectiveFps(com.example.domain.model.PerformanceMode.BATTERY_SAVER, com.example.ai.ThermalLevel.MODERATE))
+
+        assertEquals(2, com.example.ai.FrameGate.confirmFramesForFps(6))
+        assertEquals(2, com.example.ai.FrameGate.confirmFramesForFps(7))
+        assertEquals(3, com.example.ai.FrameGate.confirmFramesForFps(10))
+        assertEquals(3, com.example.ai.FrameGate.confirmFramesForFps(14))
+
+        val tracker = HumanPresenceTracker()
+        val valid = listOf(closeUpSelfiePose())
+        assertTrue(tracker.update(valid, confirmThreshold = 2).isEmpty())
+        assertEquals(1, tracker.update(valid, confirmThreshold = 2).size)
+        assertTrue(tracker.update(emptyList(), confirmThreshold = 2).isEmpty())
+    }
+
+    @Test
+    fun noPersonHint_isActionableAndNeverDuplicatesTopPill() {
+        val modes = com.example.domain.model.CameraMode.entries
+        for (mode in modes) {
+            val normal = HumanPresenceValidator.noPersonHint(lowLight = false, mode = mode, activeFraming = PoseFraming.FULL_BODY)
+            val dim = HumanPresenceValidator.noPersonHint(lowLight = true, mode = mode, activeFraming = PoseFraming.UPPER_BODY)
+            assertTrue(normal.isNotBlank() && normal != HumanPresenceValidator.NO_PERSON_MESSAGE)
+            assertTrue(dim.contains("light", ignoreCase = true))
+        }
+    }
 }

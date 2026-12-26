@@ -1,6 +1,8 @@
 package com.example.domain.matching
 
+import com.example.domain.model.CameraMode
 import com.example.domain.model.LandmarkIndices
+import com.example.domain.model.PoseFraming
 import com.example.domain.model.PoseLandmark
 import kotlin.math.hypot
 import kotlin.math.max
@@ -12,6 +14,7 @@ import kotlin.math.min
 data class HumanValidationResult(
     val isValid: Boolean,
     val confidence: Float = 0f,
+    val isCloseUpUpperBody: Boolean = false,
     val reason: String? = null
 )
 
@@ -21,16 +24,19 @@ data class HumanValidationResult(
  *
  * Rejects common BlazePose false positives on blankets, furniture, books, papers, and frame-edge
  * clutter while preserving support for:
- * - Upper-body / waist-up / seated partial framing (hips & legs optional)
+ * - Full-body and waist-up framing
+ * - Close-up head-and-shoulders selfies (both shoulders + nose + >=2 eyes/ears, stricter confidence)
  * - Rear-view poses (face optional when torso + limbs are clear)
- * - Dynamic / tilted / angled poses
+ * - Dynamic / tilted / sideways poses
  * - Multi-person frames (each candidate pose validated independently)
  */
 object HumanPresenceValidator {
     const val NO_PERSON_MESSAGE = "No person detected"
     const val DEFAULT_MIN_CONFIDENCE = 0.55f
     const val DEFAULT_MIN_MEAN_CONFIDENCE = 0.62f
+    const val CLOSE_UP_MIN_MEAN_CONFIDENCE = 0.68f
     const val DEFAULT_CONFIRM_FRAMES = 3
+    const val LOW_FPS_CONFIRM_FRAMES = 2
 
     private val FACE_SECONDARY_INDICES = intArrayOf(
         LandmarkIndices.LEFT_EYE,
@@ -80,6 +86,33 @@ object HumanPresenceValidator {
         return landmark.x in -0.18f..1.18f && landmark.y in -0.18f..1.18f
     }
 
+    /**
+     * Returns true when a confirmed skeleton only shows head/shoulders/upper arms (no confident hips).
+     */
+    fun isUpperBodyOnly(
+        landmarks: List<PoseLandmark>,
+        minConfidence: Float = DEFAULT_MIN_CONFIDENCE
+    ): Boolean {
+        if (landmarks.size < 33) return false
+        return !isLandmarkUsable(landmarks[LandmarkIndices.LEFT_HIP], minConfidence) &&
+            !isLandmarkUsable(landmarks[LandmarkIndices.RIGHT_HIP], minConfidence)
+    }
+
+    /**
+     * Provides an actionable, non-duplicate bottom banner hint when no valid person is confirmed.
+     */
+    fun noPersonHint(
+        lowLight: Boolean,
+        mode: CameraMode,
+        activeFraming: PoseFraming?
+    ): String = when {
+        lowLight -> "Lighting is dim or backlit — face a light source."
+        mode == CameraMode.GROUP -> "Step back so everyone fits inside the frame."
+        mode == CameraMode.PHOTOGRAPHER -> "Point the camera at your subject to start framing tips."
+        activeFraming == PoseFraming.FULL_BODY -> "Step back so your full body fits inside the frame."
+        else -> "Move into view — keep your head and shoulders clear."
+    }
+
     fun validate(
         landmarks: List<PoseLandmark>,
         minConfidence: Float = DEFAULT_MIN_CONFIDENCE,
@@ -89,13 +122,16 @@ object HumanPresenceValidator {
             return HumanValidationResult(false, reason = "Insufficient landmarks (${landmarks.size})")
         }
 
-        // Reject any NaN/Infinity inside core body landmarks immediately.
+        // Reject any NaN/Infinity inside core body landmarks or face anchors immediately.
         for (idx in LandmarkIndices.CORE_FULL) {
             val lm = landmarks[idx]
-            if (!lm.x.isFinite() || !lm.y.isFinite() || !lm.z.isFinite() ||
-                !lm.visibility.isFinite() || !lm.presence.isFinite()
-            ) {
+            if (!isFiniteLandmark(lm)) {
                 return HumanValidationResult(false, reason = "Non-finite landmark at index $idx")
+            }
+        }
+        for (idx in FACE_SECONDARY_INDICES) {
+            if (!isFiniteLandmark(landmarks[idx])) {
+                return HumanValidationResult(false, reason = "Non-finite face landmark at index $idx")
             }
         }
 
@@ -113,20 +149,21 @@ object HumanPresenceValidator {
             }
         }
 
-        if (confidentCore.size < 5) {
-            return HumanValidationResult(false, reason = "Too few confident landmarks (${confidentCore.size})")
-        }
-
-        val meanConf = confSum / confidentCore.size.toFloat()
-        if (meanConf < minMeanConfidence) {
-            return HumanValidationResult(false, meanConf, "Low average confidence ($meanConf)")
-        }
-
         // Both shoulders must be clearly present to anchor any human torso / upper body.
         val lSh = landmarks[LandmarkIndices.LEFT_SHOULDER]
         val rSh = landmarks[LandmarkIndices.RIGHT_SHOULDER]
         if (!isLandmarkUsable(lSh, minConfidence) || !isLandmarkUsable(rSh, minConfidence)) {
-            return HumanValidationResult(false, meanConf, "Shoulders not reliably visible")
+            return HumanValidationResult(false, reason = "Shoulders not reliably visible")
+        }
+
+        // When elbows/hips/legs are cropped off bottom in a close-up selfie, validate head-and-shoulders directly.
+        if (confidentCore.size < 5) {
+            return validateCloseUpSelfie(landmarks, lSh, rSh, minConfidence)
+        }
+
+        val meanConf = confSum / confidentCore.size.toFloat()
+        if (meanConf < minMeanConfidence) {
+            return HumanValidationResult(false, meanConf, reason = "Low average confidence ($meanConf)")
         }
 
         val nose = landmarks[LandmarkIndices.NOSE]
@@ -140,7 +177,7 @@ object HumanPresenceValidator {
         val hasLimbSupport = EXTREMITY_INDICES.any { isLandmarkUsable(landmarks[it], minConfidence) }
 
         if (!hasFaceAnchor && !(bothHipsUsable && hasLimbSupport)) {
-            return HumanValidationResult(false, meanConf, "Missing head/torso anchor")
+            return HumanValidationResult(false, meanConf, reason = "Missing head/torso anchor")
         }
 
         // Bounding-box scale & anti-edge-cluster guard (rejects tiny blobs & border artifacts).
@@ -161,19 +198,20 @@ object HumanPresenceValidator {
         val boxW = maxX - minX
         val boxH = maxY - minY
         if (max(boxW, boxH) < 0.16f || boxW < 0.045f || boxH < 0.08f) {
-            return HumanValidationResult(false, meanConf, "Detected span too small")
+            return HumanValidationResult(false, meanConf, reason = "Detected span too small")
         }
 
         val avgX = sumX / confidentCore.size.toFloat()
         val avgY = sumY / confidentCore.size.toFloat()
         if (interiorCount < 3 || avgX !in 0.06f..0.94f || avgY !in 0.06f..0.94f) {
-            return HumanValidationResult(false, meanConf, "Cluster jammed against frame edge")
+            return HumanValidationResult(false, meanConf, reason = "Cluster jammed against frame edge")
         }
 
-        // Shoulder span sanity.
+        // Shoulder span sanity (slightly wider ceiling allowed when hips are out of frame in upper-body shots).
         val shoulderWidth = dist(lSh, rSh)
-        if (shoulderWidth < 0.055f || shoulderWidth > 0.90f) {
-            return HumanValidationResult(false, meanConf, "Implausible shoulder width ($shoulderWidth)")
+        val maxShoulderWidth = if (bothHipsUsable) 0.90f else 1.15f
+        if (shoulderWidth < 0.055f || shoulderWidth > maxShoulderWidth) {
+            return HumanValidationResult(false, meanConf, reason = "Implausible shoulder width ($shoulderWidth)")
         }
 
         val midShX = (lSh.x + rSh.x) * 0.5f
@@ -186,17 +224,17 @@ object HumanPresenceValidator {
             val midHipY = (lHip.y + rHip.y) * 0.5f
             val computedTorsoLen = hypot(midHipX - midShX, midHipY - midShY)
             if (computedTorsoLen < 0.07f) {
-                return HumanValidationResult(false, meanConf, "Collapsed torso")
+                return HumanValidationResult(false, meanConf, reason = "Collapsed torso")
             }
 
             val shToTorso = shoulderWidth / computedTorsoLen
             if (shToTorso < 0.20f || shToTorso > 1.65f) {
-                return HumanValidationResult(false, meanConf, "Implausible shoulder-to-torso ratio ($shToTorso)")
+                return HumanValidationResult(false, meanConf, reason = "Implausible shoulder-to-torso ratio ($shToTorso)")
             }
 
             val hipWidth = dist(lHip, rHip)
             if (hipWidth < 0.020f || hipWidth > shoulderWidth * 2.2f) {
-                return HumanValidationResult(false, meanConf, "Implausible hip width ($hipWidth)")
+                return HumanValidationResult(false, meanConf, reason = "Implausible hip width ($hipWidth)")
             }
 
             // Reject bow-tie twisted torsos where shoulders and hips point in opposite directions.
@@ -207,7 +245,7 @@ object HumanPresenceValidator {
                 val hipVecY = rHip.y - lHip.y
                 val dot = shVecX * hipVecX + shVecY * hipVecY
                 if (dot < -0.20f * shoulderWidth * hipWidth) {
-                    return HumanValidationResult(false, meanConf, "Twisted/crossed torso geometry")
+                    return HumanValidationResult(false, meanConf, reason = "Twisted/crossed torso geometry")
                 }
             }
 
@@ -221,18 +259,18 @@ object HumanPresenceValidator {
                 val torsoDy = midHipY - midShY
                 val headAlongTorso = noseDx * torsoDx + noseDy * torsoDy
                 if (headAlongTorso > 0.15f * computedTorsoLen * computedTorsoLen) {
-                    return HumanValidationResult(false, meanConf, "Head folded into torso")
+                    return HumanValidationResult(false, meanConf, reason = "Head folded into torso")
                 }
                 val noseDist = hypot(noseDx, noseDy)
                 if (noseDist < 0.03f || noseDist > computedTorsoLen * 1.15f) {
-                    return HumanValidationResult(false, meanConf, "Implausible head-to-shoulder distance")
+                    return HumanValidationResult(false, meanConf, reason = "Implausible head-to-shoulder distance")
                 }
             }
         } else if (noseUsable) {
             // Upper-body / waist-up check when hips are not visible.
             val noseDist = hypot(nose.x - midShX, nose.y - midShY)
             if (noseDist < 0.03f || noseDist > shoulderWidth * 2.0f) {
-                return HumanValidationResult(false, meanConf, "Implausible upper-body head distance")
+                return HumanValidationResult(false, meanConf, reason = "Implausible upper-body head distance")
             }
         }
 
@@ -244,7 +282,7 @@ object HumanPresenceValidator {
             if (isLandmarkUsable(lmA, minConfidence) && isLandmarkUsable(lmB, minConfidence)) {
                 val len = dist(lmA, lmB)
                 if (len < 0.025f || len > refScale * 1.65f) {
-                    return HumanValidationResult(false, meanConf, "Implausible arm segment ($len)")
+                    return HumanValidationResult(false, meanConf, reason = "Implausible arm segment ($len)")
                 }
             }
         }
@@ -254,12 +292,103 @@ object HumanPresenceValidator {
             if (isLandmarkUsable(lmA, minConfidence) && isLandmarkUsable(lmB, minConfidence)) {
                 val len = dist(lmA, lmB)
                 if (len < 0.030f || len > refScale * 2.15f) {
-                    return HumanValidationResult(false, meanConf, "Implausible leg segment ($len)")
+                    return HumanValidationResult(false, meanConf, reason = "Implausible leg segment ($len)")
                 }
             }
         }
 
-        return HumanValidationResult(isValid = true, confidence = meanConf)
+        return HumanValidationResult(
+            isValid = true,
+            confidence = meanConf,
+            isCloseUpUpperBody = !bothHipsUsable
+        )
+    }
+
+    /**
+     * Validates close-up head-and-shoulders selfies where elbows/hips/legs are cropped off-screen.
+     * Uses stricter confidence and rotation-invariant eye/nose/shoulder geometry so blankets,
+     * pillows, and books remain rejected.
+     */
+    private fun validateCloseUpSelfie(
+        landmarks: List<PoseLandmark>,
+        lSh: PoseLandmark,
+        rSh: PoseLandmark,
+        minConfidence: Float
+    ): HumanValidationResult {
+        val nose = landmarks[LandmarkIndices.NOSE]
+        if (!isLandmarkUsable(nose, minConfidence)) {
+            return HumanValidationResult(false, reason = "Too few confident landmarks and no nose anchor")
+        }
+
+        val usableFacePoints = ArrayList<PoseLandmark>(5)
+        usableFacePoints += nose
+        for (idx in FACE_SECONDARY_INDICES) {
+            val lm = landmarks[idx]
+            if (isLandmarkUsable(lm, minConfidence)) {
+                usableFacePoints += lm
+            }
+        }
+        // Require nose + at least 2 secondary face points (eyes/ears) for close-up acceptance.
+        if (usableFacePoints.size < 3) {
+            return HumanValidationResult(false, reason = "Insufficient face anchors for close-up")
+        }
+
+        val faceInterior = usableFacePoints.count { it.x in 0.04f..0.96f && it.y in 0.04f..0.96f }
+        val faceAvgX = usableFacePoints.map { it.x }.average().toFloat()
+        val faceAvgY = usableFacePoints.map { it.y }.average().toFloat()
+        if (faceInterior < 3 || faceAvgX !in 0.08f..0.92f || faceAvgY !in 0.06f..0.94f) {
+            return HumanValidationResult(false, reason = "Close-up face jammed against edge")
+        }
+
+        var confSum = effectiveConfidence(lSh) + effectiveConfidence(rSh)
+        for (lm in usableFacePoints) {
+            confSum += effectiveConfidence(lm)
+        }
+        val meanConf = confSum / (usableFacePoints.size + 2).toFloat()
+        if (meanConf < CLOSE_UP_MIN_MEAN_CONFIDENCE) {
+            return HumanValidationResult(false, meanConf, reason = "Close-up confidence too low ($meanConf)")
+        }
+
+        val shoulderWidth = dist(lSh, rSh)
+        if (shoulderWidth < 0.18f || shoulderWidth > 1.15f) {
+            return HumanValidationResult(false, meanConf, reason = "Close-up shoulder span out of range ($shoulderWidth)")
+        }
+
+        val midShX = (lSh.x + rSh.x) * 0.5f
+        val midShY = (lSh.y + rSh.y) * 0.5f
+        val noseDist = hypot(nose.x - midShX, nose.y - midShY)
+        if (noseDist < 0.08f || noseDist > shoulderWidth * 1.45f) {
+            return HumanValidationResult(false, meanConf, reason = "Implausible close-up head-to-shoulder distance")
+        }
+
+        val lEye = landmarks[LandmarkIndices.LEFT_EYE]
+        val rEye = landmarks[LandmarkIndices.RIGHT_EYE]
+        if (isLandmarkUsable(lEye, minConfidence) && isLandmarkUsable(rEye, minConfidence)) {
+            val eyeDist = dist(lEye, rEye)
+            if (eyeDist < 0.03f || eyeDist > shoulderWidth * 0.55f) {
+                return HumanValidationResult(false, meanConf, reason = "Implausible eye spacing ($eyeDist)")
+            }
+            // Rotation-invariant check: eye midpoint must sit on the opposite side of nose from shoulders.
+            val midEyeX = (lEye.x + rEye.x) * 0.5f
+            val midEyeY = (lEye.y + rEye.y) * 0.5f
+            val eyeDx = midEyeX - nose.x
+            val eyeDy = midEyeY - nose.y
+            val eyeNoseLen = hypot(eyeDx, eyeDy)
+            val shDx = midShX - nose.x
+            val shDy = midShY - nose.y
+            if (eyeNoseLen > 0.005f) {
+                val dot = eyeDx * shDx + eyeDy * shDy
+                if (dot > 0.15f * noseDist * eyeNoseLen) {
+                    return HumanValidationResult(false, meanConf, reason = "Inverted eye/nose/shoulder geometry")
+                }
+            }
+        }
+
+        return HumanValidationResult(
+            isValid = true,
+            confidence = meanConf,
+            isCloseUpUpperBody = true
+        )
     }
 
     /**
@@ -274,6 +403,33 @@ object HumanPresenceValidator {
         return poses.filter { validate(it, minConfidence, minMeanConfidence).isValid }
     }
 
+    /**
+     * Returns visible anchor landmarks for bounding-box computation (includes face points for close-up selfies).
+     */
+    fun boxAnchorLandmarks(
+        landmarks: List<PoseLandmark>,
+        minConfidence: Float = DEFAULT_MIN_CONFIDENCE
+    ): List<PoseLandmark> {
+        val core = landmarks.filterIndexed { i, lm ->
+            i in LandmarkIndices.CORE_FULL && isLandmarkUsable(lm, minConfidence)
+        }
+        if (core.size >= 5) return core
+        val combined = ArrayList<PoseLandmark>(core.size + FACE_SECONDARY_INDICES.size)
+        combined.addAll(core)
+        for (idx in FACE_SECONDARY_INDICES) {
+            val lm = landmarks.getOrNull(idx)
+            if (lm != null && isLandmarkUsable(lm, minConfidence)) {
+                combined.add(lm)
+            }
+        }
+        return combined
+    }
+
+    private fun isFiniteLandmark(lm: PoseLandmark): Boolean {
+        return lm.x.isFinite() && lm.y.isFinite() && lm.z.isFinite() &&
+            lm.visibility.isFinite() && lm.presence.isFinite()
+    }
+
     private fun dist(a: PoseLandmark, b: PoseLandmark): Float = hypot(a.x - b.x, a.y - b.y)
 }
 
@@ -285,7 +441,7 @@ object HumanPresenceValidator {
 class HumanPresenceTracker(
     private val requiredConfirmFrames: Int = HumanPresenceValidator.DEFAULT_CONFIRM_FRAMES
 ) {
-    private val threshold = requiredConfirmFrames.coerceAtLeast(1)
+    private val defaultThreshold = requiredConfirmFrames.coerceAtLeast(1)
 
     var consecutiveValidFrames: Int = 0
         private set
@@ -293,13 +449,17 @@ class HumanPresenceTracker(
     var isConfirmed: Boolean = false
         private set
 
-    fun update(validPoses: List<List<PoseLandmark>>): List<List<PoseLandmark>> {
+    fun update(
+        validPoses: List<List<PoseLandmark>>,
+        confirmThreshold: Int = defaultThreshold
+    ): List<List<PoseLandmark>> {
         if (validPoses.isEmpty()) {
             reset()
             return emptyList()
         }
-        consecutiveValidFrames = (consecutiveValidFrames + 1).coerceAtMost(threshold)
-        return if (consecutiveValidFrames >= threshold) {
+        val activeThreshold = confirmThreshold.coerceAtLeast(1)
+        consecutiveValidFrames = (consecutiveValidFrames + 1).coerceAtMost(activeThreshold)
+        return if (consecutiveValidFrames >= activeThreshold) {
             isConfirmed = true
             validPoses
         } else {

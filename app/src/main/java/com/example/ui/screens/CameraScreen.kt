@@ -99,6 +99,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ai.FrameGate
+import com.example.ai.ThermalLevel
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.model.AlignmentStage
 import com.example.domain.model.AppPreferences
@@ -425,13 +427,18 @@ fun CameraScreen(
             }
 
             if (state.isThermallyThrottled) {
+                val thermalText = if (state.thermalLevel == ThermalLevel.MODERATE) {
+                    "Warm device — AI tuned to ${FrameGate.THERMAL_MODERATE_FPS_CAP} fps"
+                } else {
+                    "Cooling active — AI frame rate reduced"
+                }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = AlignmentAlmost.copy(alpha = 0.85f),
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
                     Text(
-                        text = "Cooling active — AI frame rate reduced",
+                        text = thermalText,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.Black,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
