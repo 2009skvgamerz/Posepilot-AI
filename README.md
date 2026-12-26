@@ -31,6 +31,7 @@ PosePilot is a **free, offline-first, privacy-focused** native Android photograp
 2. Run JVM unit tests: `./gradlew :app:testDebugUnitTest`.
 3. Install on an Android 7.0+ (API 24+) device.
 4. No API keys, cloud configuration, or sign-in are required.
+5. Publishing a GitHub Release builds a debug-signed APK and attaches it to the release. It is not signed with a production release key.
 
 ## Real-Device Verification Checklist (Release Gate)
 1. **Offline Operation**: Enable Airplane Mode → verify splash, onboarding, 36 poses, live camera, and `Settings -> Verify AI Model` succeed.
