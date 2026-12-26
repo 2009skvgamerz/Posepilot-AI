@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">PosePilot</string>
+    <string name="app_tagline">Pose Better. Capture Better.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_library">Poses</string>
+    <string name="nav_camera">Camera</string>
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_settings">Settings</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_1_title">Discover Poses</string>
+    <string name="onboarding_1_body">Explore curated pose guides tailored for streets, beaches, cafes, travel, and traditional moments.</string>
+    <string name="onboarding_2_title">Get Live Guidance</string>
+    <string name="onboarding_2_body">Match crisp on-screen guides with real-time, on-device coaching that tells you one clear adjustment at a time.</string>
+    <string name="onboarding_3_title">Capture Better Photos</string>
+    <string name="onboarding_3_body">Use horizon leveling, framing cues, timers, and optional hands-free capture. 100% free and private on your phone.</string>
+    <string name="open_camera">Open Camera</string>
+    <string name="camera_permission_title">Camera Access Needed</string>
+    <string name="camera_permission_body">PosePilot processes camera frames strictly on your device to show pose guides and live coaching. Nothing is ever uploaded.</string>
+    <string name="camera_permission_grant">Allow Camera</string>
+    <string name="camera_permission_settings">Open Settings</string>
+    <string name="try_this_pose">Try This Pose</string>
+    <string name="learn_pose">Step-by-Step Tutorial</string>
+    <string name="start_live_practice">Start Live Practice</string>
+    <string name="delete_confirm_title">Delete Photo?</string>
+    <string name="delete_confirm_body">This removes the selected photo(s) from PosePilot local storage. Exported copies in your system gallery are untouched.</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+</resources>

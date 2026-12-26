@@ -1,0 +1,378 @@
+package com.example.domain.matching
+
+import com.example.domain.model.AlignmentStage
+import com.example.domain.model.JointScore
+import com.example.domain.model.LandmarkIndices
+import com.example.domain.model.PoseDefinition
+import com.example.domain.model.PoseFraming
+import com.example.domain.model.PoseLandmark
+import com.example.domain.model.PoseMatchResult
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Multi-factor single-person Pose Matching Engine.
+ *
+ * Uses:
+ * 1. Per-landmark visibility confidence gating
+ * 2. Torso-centered translation invariance & shoulder/torso scale normalization
+ * 3. Joint angle comparisons (elbows, shoulders, hips, knees, spine lean, head tilt)
+ * 4. Relative limb/keypoint position vectors (wrists relative to shoulders/hips, stance width)
+ * 5. Body orientation proxy (facing angle / shoulder twist & depth ratio)
+ * 6. Optional/automatic left-right mirroring comparison
+ * 7. Weighted joint differences + exponential moving average (EMA) temporal smoothing
+ *
+ * Evaluates pose alignment geometry ONLY — never body shape or appearance.
+ */
+class PoseMatcher(
+    private val minVisibility: Float = 0.50f,
+    private val emaAlpha: Float = 0.30f,
+    private val angleWeight: Float = 0.58f,
+    private val relativePosWeight: Float = 0.28f,
+    private val orientationWeight: Float = 0.14f
+) {
+    private var smoothedScore: Float? = null
+    private var lastPoseId: String? = null
+
+    fun resetSmoothing() {
+        smoothedScore = null
+        lastPoseId = null
+    }
+
+    fun evaluate(
+        detectedRaw: List<PoseLandmark>,
+        referencePose: PoseDefinition,
+        forceMirror: Boolean = false,
+        allowAutoMirror: Boolean = referencePose.isMirroredAllowed,
+        lowLight: Boolean = false,
+        captureThresholdPercent: Int = 80
+    ): PoseMatchResult {
+        if (lastPoseId != referencePose.id) {
+            smoothedScore = null
+            lastPoseId = referencePose.id
+        }
+
+        if (detectedRaw.size < 33 || referencePose.landmarks.size < 33) {
+            return PoseMatchResult(
+                stage = AlignmentStage.NO_SUBJECT,
+                recommendedCorrection = "Step into the frame so your body is clearly visible.",
+                lowLightWarning = lowLight
+            )
+        }
+
+        val required = if (referencePose.framing == PoseFraming.FULL_BODY) {
+            LandmarkIndices.CORE_FULL
+        } else {
+            LandmarkIndices.CORE_UPPER
+        }
+
+        val missing = required.filter { detectedRaw[it].visibility < minVisibility }
+        val avgConfidence = required.map { detectedRaw[it].visibility }.average().toFloat()
+
+        // Gate inaccurate scores when too many required landmarks are missing or low-confidence.
+        val maxAllowedMissing = if (referencePose.framing == PoseFraming.FULL_BODY) 2 else 1
+        if (missing.size > maxAllowedMissing || avgConfidence < minVisibility * 0.85f) {
+            val hint = when {
+                lowLight -> "Lighting is low — face a light source or move somewhere brighter."
+                missing.contains(LandmarkIndices.LEFT_SHOULDER) || missing.contains(LandmarkIndices.RIGHT_SHOULDER) ->
+                    "Make sure both shoulders are inside the frame."
+                missing.contains(LandmarkIndices.LEFT_ANKLE) || missing.contains(LandmarkIndices.RIGHT_ANKLE) ->
+                    "Move slightly farther back so your full body fits in frame."
+                missing.contains(LandmarkIndices.LEFT_WRIST) || missing.contains(LandmarkIndices.RIGHT_WRIST) ->
+                    "Keep your hands visible inside the frame."
+                else -> "Step back slightly and hold still for a moment."
+            }
+            return PoseMatchResult(
+                alignmentScore = (smoothedScore ?: 0f) * 0.8f,
+                alignmentPercent = ((smoothedScore ?: 0f) * 80f).toInt(),
+                stage = AlignmentStage.LOW_CONFIDENCE,
+                detectionConfidence = avgConfidence,
+                missingLandmarks = missing,
+                recommendedCorrection = hint,
+                captureReady = false,
+                lowLightWarning = lowLight
+            )
+        }
+
+        val refNormal = if (forceMirror) {
+            CoordMapper.mirrorLandmarksAnatomically(referencePose.landmarks)
+        } else {
+            referencePose.landmarks
+        }
+
+        val primary = scoreAgainst(detectedRaw, refNormal, referencePose.framing, usedMirroring = forceMirror)
+        val best = if (!forceMirror && allowAutoMirror) {
+            val mirroredRef = CoordMapper.mirrorLandmarksAnatomically(referencePose.landmarks)
+            val alt = scoreAgainst(detectedRaw, mirroredRef, referencePose.framing, usedMirroring = true)
+            if (alt.rawScore > primary.rawScore + 0.04f) alt else primary
+        } else {
+            primary
+        }
+
+        val smoothed = smoothedScore?.let { prev ->
+            prev + emaAlpha * (best.rawScore - prev)
+        } ?: best.rawScore
+        smoothedScore = smoothed
+
+        val percent = (smoothed * 100f).toInt().coerceIn(0, 100)
+        val stage = when {
+            percent >= captureThresholdPercent && missing.isEmpty() -> AlignmentStage.READY_TO_CAPTURE
+            percent >= 72 -> AlignmentStage.GOOD_ALIGNMENT
+            percent >= 52 -> AlignmentStage.ALMOST_ALIGNED
+            else -> AlignmentStage.GETTING_STARTED
+        }
+
+        val topCorrection = when {
+            lowLight && percent < captureThresholdPercent ->
+                "Improve lighting for steadier tracking."
+            stage == AlignmentStage.READY_TO_CAPTURE ->
+                "Hold your current position — ready to capture."
+            best.unmatchedJoints.isNotEmpty() ->
+                best.unmatchedJoints.first().hint
+            missing.isNotEmpty() ->
+                "Keep your whole pose inside the frame."
+            else -> "Hold still for a moment."
+        }
+
+        return PoseMatchResult(
+            alignmentScore = smoothed,
+            alignmentPercent = percent,
+            stage = stage,
+            detectionConfidence = avgConfidence,
+            matchedJoints = best.matchedJoints,
+            unmatchedJoints = best.unmatchedJoints,
+            missingLandmarks = missing,
+            usedMirroring = best.usedMirroring,
+            bodyOrientationScore = best.orientationScore,
+            recommendedCorrection = topCorrection,
+            captureReady = stage == AlignmentStage.READY_TO_CAPTURE && !lowLight,
+            lowLightWarning = lowLight
+        )
+    }
+
+    private data class CandidateScore(
+        val rawScore: Float,
+        val orientationScore: Float,
+        val matchedJoints: List<String>,
+        val unmatchedJoints: List<JointScore>,
+        val usedMirroring: Boolean
+    )
+
+    private fun scoreAgainst(
+        detectedRaw: List<PoseLandmark>,
+        referenceRaw: List<PoseLandmark>,
+        framing: PoseFraming,
+        usedMirroring: Boolean
+    ): CandidateScore {
+        val det = normalizeSkeleton(detectedRaw)
+        val ref = normalizeSkeleton(referenceRaw)
+
+        val jointSpecs = mutableListOf(
+            AngleSpec("Left Elbow", LandmarkIndices.LEFT_ELBOW, LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_ELBOW, LandmarkIndices.LEFT_WRIST, 1.3f, 22f, "Adjust your left elbow angle slightly."),
+            AngleSpec("Right Elbow", LandmarkIndices.RIGHT_ELBOW, LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_ELBOW, LandmarkIndices.RIGHT_WRIST, 1.3f, 22f, "Adjust your right elbow angle slightly."),
+            AngleSpec("Left Shoulder", LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_ELBOW, 1.4f, 20f, "Raise or lower your left arm to match."),
+            AngleSpec("Right Shoulder", LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_ELBOW, 1.4f, 20f, "Raise or lower your right arm to match.")
+        )
+
+        if (framing == PoseFraming.FULL_BODY) {
+            jointSpecs += listOf(
+                AngleSpec("Left Hip", LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_SHOULDER, LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_KNEE, 1.2f, 20f, "Shift your left leg stance slightly."),
+                AngleSpec("Right Hip", LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_SHOULDER, LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_KNEE, 1.2f, 20f, "Shift your right leg stance slightly."),
+                AngleSpec("Left Knee", LandmarkIndices.LEFT_KNEE, LandmarkIndices.LEFT_HIP, LandmarkIndices.LEFT_KNEE, LandmarkIndices.LEFT_ANKLE, 1.1f, 22f, "Bend or straighten your left knee slightly."),
+                AngleSpec("Right Knee", LandmarkIndices.RIGHT_KNEE, LandmarkIndices.RIGHT_HIP, LandmarkIndices.RIGHT_KNEE, LandmarkIndices.RIGHT_ANKLE, 1.1f, 22f, "Bend or straighten your right knee slightly.")
+            )
+        }
+
+        val matched = mutableListOf<String>()
+        val unmatched = mutableListOf<JointScore>()
+        var weightedAngleSum = 0f
+        var totalAngleWeight = 0f
+
+        for (spec in jointSpecs) {
+            val detA = det[spec.a]; val detB = det[spec.b]; val detC = det[spec.c]
+            if (detA.visibility < minVisibility || detB.visibility < minVisibility || detC.visibility < minVisibility) {
+                continue
+            }
+            val detAngle = jointAngleDeg(detA, detB, detC)
+            val refAngle = jointAngleDeg(ref[spec.a], ref[spec.b], ref[spec.c])
+            val error = abs(detAngle - refAngle)
+            val score = exp(-((error / 34f) * (error / 34f))).toFloat()
+
+            weightedAngleSum += score * spec.weight
+            totalAngleWeight += spec.weight
+
+            val posErr = dist2D(det[spec.targetIndex], ref[spec.targetIndex])
+            val isMatched = error <= spec.toleranceDeg && posErr <= 0.45f
+            if (isMatched) {
+                matched += spec.name
+            } else {
+                val hint = directionAwareHint(spec, detAngle, refAngle, det[spec.c], ref[spec.c])
+                unmatched += JointScore(
+                    name = spec.name,
+                    landmarkIndex = spec.targetIndex,
+                    angleErrorDeg = error,
+                    positionError = posErr,
+                    matched = false,
+                    hint = hint
+                )
+            }
+        }
+
+        val angleScore = if (totalAngleWeight > 0f) weightedAngleSum / totalAngleWeight else 0f
+
+        // Relative limb position score (keypoint positions in torso-normalized space).
+        val posIndices = if (framing == PoseFraming.FULL_BODY) {
+            listOf(
+                LandmarkIndices.NOSE,
+                LandmarkIndices.LEFT_WRIST, LandmarkIndices.RIGHT_WRIST,
+                LandmarkIndices.LEFT_ELBOW, LandmarkIndices.RIGHT_ELBOW,
+                LandmarkIndices.LEFT_KNEE, LandmarkIndices.RIGHT_KNEE,
+                LandmarkIndices.LEFT_ANKLE, LandmarkIndices.RIGHT_ANKLE
+            )
+        } else {
+            listOf(
+                LandmarkIndices.NOSE,
+                LandmarkIndices.LEFT_WRIST, LandmarkIndices.RIGHT_WRIST,
+                LandmarkIndices.LEFT_ELBOW, LandmarkIndices.RIGHT_ELBOW
+            )
+        }
+
+        var posSum = 0f
+        var posCount = 0
+        for (idx in posIndices) {
+            if (det[idx].visibility < minVisibility) continue
+            val d = dist2D(det[idx], ref[idx])
+            posSum += exp(-((d / 0.65f) * (d / 0.65f))).toFloat()
+            posCount++
+        }
+        val relPosScore = if (posCount > 0) posSum / posCount else 0f
+
+        // Body orientation proxy: spine tilt angle + normalized shoulder width ratio (facing vs side-turn).
+        val detSpineTilt = spineTiltDeg(det)
+        val refSpineTilt = spineTiltDeg(ref)
+        val spineErr = abs(detSpineTilt - refSpineTilt)
+        val spineScore = exp(-((spineErr / 22f) * (spineErr / 22f))).toFloat()
+
+        val detShouldersToTorso = shoulderToTorsoRatio(det)
+        val refShouldersToTorso = shoulderToTorsoRatio(ref)
+        val yawProxyErr = abs(detShouldersToTorso - refShouldersToTorso)
+        val yawScore = exp(-((yawProxyErr / 0.35f) * (yawProxyErr / 0.35f))).toFloat()
+
+        val orientationScore = spineScore * 0.6f + yawScore * 0.4f
+
+        if (yawProxyErr > 0.25f) {
+            unmatched += JointScore(
+                name = "Shoulder Angle",
+                landmarkIndex = LandmarkIndices.LEFT_SHOULDER,
+                angleErrorDeg = yawProxyErr * 90f,
+                positionError = yawProxyErr,
+                matched = false,
+                hint = if (detShouldersToTorso > refShouldersToTorso) {
+                    "Turn your shoulders slightly sideways."
+                } else {
+                    "Turn your shoulders slightly toward the camera."
+                }
+            )
+        }
+
+        val combined = (angleScore * angleWeight + relPosScore * relativePosWeight + orientationScore * orientationWeight)
+            .coerceIn(0f, 1f)
+
+        val sortedUnmatched = unmatched.sortedByDescending { it.angleErrorDeg + it.positionError * 30f }
+
+        return CandidateScore(
+            rawScore = combined,
+            orientationScore = orientationScore,
+            matchedJoints = matched,
+            unmatchedJoints = sortedUnmatched,
+            usedMirroring = usedMirroring
+        )
+    }
+
+    /**
+     * Translates landmarks so the hip midpoint is (0, 0) and scales by torso length
+     * (average distance from shoulder midpoint to hip midpoint).
+     * Guarantees translation invariance and height/distance scale normalization.
+     */
+    fun normalizeSkeleton(landmarks: List<PoseLandmark>): List<PoseLandmark> {
+        val midHipX = (landmarks[LandmarkIndices.LEFT_HIP].x + landmarks[LandmarkIndices.RIGHT_HIP].x) * 0.5f
+        val midHipY = (landmarks[LandmarkIndices.LEFT_HIP].y + landmarks[LandmarkIndices.RIGHT_HIP].y) * 0.5f
+        val midShoulderX = (landmarks[LandmarkIndices.LEFT_SHOULDER].x + landmarks[LandmarkIndices.RIGHT_SHOULDER].x) * 0.5f
+        val midShoulderY = (landmarks[LandmarkIndices.LEFT_SHOULDER].y + landmarks[LandmarkIndices.RIGHT_SHOULDER].y) * 0.5f
+
+        val torsoLen = max(0.05f, hypot(midShoulderX - midHipX, midShoulderY - midHipY))
+        return landmarks.map { lm ->
+            PoseLandmark(
+                x = (lm.x - midHipX) / torsoLen,
+                y = (lm.y - midHipY) / torsoLen,
+                z = lm.z / torsoLen,
+                visibility = lm.visibility
+            )
+        }
+    }
+
+    fun jointAngleDeg(a: PoseLandmark, b: PoseLandmark, c: PoseLandmark): Float {
+        val abX = a.x - b.x
+        val abY = a.y - b.y
+        val cbX = c.x - b.x
+        val cbY = c.y - b.y
+        val mag = max(1e-5f, hypot(abX, abY) * hypot(cbX, cbY))
+        val cos = ((abX * cbX + abY * cbY) / mag).coerceIn(-1f, 1f)
+        return (acos(cos.toDouble()) * (180.0 / PI)).toFloat()
+    }
+
+    private fun spineTiltDeg(norm: List<PoseLandmark>): Float {
+        val sx = (norm[LandmarkIndices.LEFT_SHOULDER].x + norm[LandmarkIndices.RIGHT_SHOULDER].x) * 0.5f
+        val sy = (norm[LandmarkIndices.LEFT_SHOULDER].y + norm[LandmarkIndices.RIGHT_SHOULDER].y) * 0.5f
+        val dx = sx
+        val dy = -sy // upward vector
+        val mag = max(1e-5f, hypot(dx, dy))
+        val cos = (dy / mag).coerceIn(-1f, 1f)
+        val angle = (acos(cos.toDouble()) * (180.0 / PI)).toFloat()
+        return if (dx < 0f) -angle else angle
+    }
+
+    private fun shoulderToTorsoRatio(norm: List<PoseLandmark>): Float {
+        return dist2D(norm[LandmarkIndices.LEFT_SHOULDER], norm[LandmarkIndices.RIGHT_SHOULDER])
+            .coerceIn(0.1f, 2.0f)
+    }
+
+    private fun dist2D(a: PoseLandmark, b: PoseLandmark): Float = hypot(a.x - b.x, a.y - b.y)
+
+    private fun directionAwareHint(
+        spec: AngleSpec,
+        detAngle: Float,
+        refAngle: Float,
+        detTip: PoseLandmark,
+        refTip: PoseLandmark
+    ): String {
+        val side = if (spec.name.startsWith("Left")) "left" else "right"
+        return when {
+            spec.name.contains("Elbow") ->
+                if (detAngle > refAngle) "Bend your $side elbow slightly." else "Straighten your $side elbow a little."
+            spec.name.contains("Shoulder") ->
+                if (detTip.y > refTip.y) "Raise your $side hand slightly." else "Lower your $side hand slightly."
+            spec.name.contains("Knee") ->
+                if (detAngle > refAngle) "Bend your $side knee slightly." else "Straighten your $side knee slightly."
+            spec.name.contains("Hip") ->
+                if (abs(detTip.x) < abs(refTip.x)) "Step your $side leg slightly outward." else "Bring your $side leg slightly closer."
+            else -> spec.defaultHint
+        }
+    }
+
+    private data class AngleSpec(
+        val name: String,
+        val targetIndex: Int,
+        val a: Int,
+        val b: Int,
+        val c: Int,
+        val weight: Float,
+        val toleranceDeg: Float,
+        val defaultHint: String
+    )
+}

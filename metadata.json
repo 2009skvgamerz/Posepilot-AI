@@ -1,0 +1,6 @@
+{
+  "name": "PosePilot",
+  "description": "Free, offline-first AI Photography Director with vector pose guides, live on-device MediaPipe pose coaching, photographer composition tools, and a private local gallery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

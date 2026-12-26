@@ -1,0 +1,485 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.LivePoseDetection
+import com.example.camera.AnalyzedFrame
+import com.example.camera.CameraCapabilities
+import com.example.camera.CameraManager
+import com.example.core.AppContainer
+import com.example.domain.coaching.AutoCaptureController
+import com.example.domain.coaching.CoachEngine
+import com.example.domain.gallery.BestShotEvaluator
+import com.example.domain.matching.PoseMatcher
+import com.example.domain.model.AlignmentStage
+import com.example.domain.model.AppPreferences
+import com.example.domain.model.CameraMode
+import com.example.domain.model.CompositionMetrics
+import com.example.domain.model.LandmarkIndices
+import com.example.domain.model.ModelStatus
+import com.example.domain.model.MultiPersonResult
+import com.example.domain.model.NormalizedRect
+import com.example.domain.model.OverlayStyle
+import com.example.domain.model.OverlayTransform
+import com.example.domain.model.PoseDefinition
+import com.example.domain.model.PoseLandmark
+import com.example.domain.model.PoseMatchResult
+import com.example.domain.photography.CompositionAnalyzer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+data class CameraUiState(
+    val useFrontCamera: Boolean = false,
+    val flashEnabled: Boolean = false,
+    val capabilities: CameraCapabilities = CameraCapabilities(),
+    val mode: CameraMode = CameraMode.POSE_COACH,
+    val activePose: PoseDefinition? = null,
+    val overlayTransform: OverlayTransform = OverlayTransform(),
+    val showGrid: Boolean = true,
+    val guidanceEnabled: Boolean = true,
+    val voiceEnabled: Boolean = false,
+    val autoCaptureEnabled: Boolean = false,
+    val timerSeconds: Int = 0,
+    val activeCountdown: Int? = null,
+    val autoCaptureProgress: Float = 0f,
+    val autoCaptureArmed: Boolean = false,
+    val isCapturing: Boolean = false,
+    val burstEnabled: Boolean = false,
+    val modelStatus: ModelStatus = ModelStatus.Loading,
+    val isThermallyThrottled: Boolean = false,
+    val liveLandmarks: List<PoseLandmark> = emptyList(),
+    val liveAllPoses: List<List<PoseLandmark>> = emptyList(),
+    val liveImageWidth: Int = 0,
+    val liveImageHeight: Int = 0,
+    val lastInferenceMs: Long = 0L,
+    val matchResult: PoseMatchResult = PoseMatchResult(),
+    val coachInstruction: String = "Select a pose or step into the frame.",
+    val composition: CompositionMetrics = CompositionMetrics(),
+    val multiPerson: MultiPersonResult = MultiPersonResult(),
+    val lastCapturedPath: String? = null,
+    val errorBanner: String? = null,
+    val successToast: String? = null,
+    val lowStorageWarning: Boolean = false
+)
+
+class CameraViewModel(
+    private val container: AppContainer,
+    val cameraManager: CameraManager
+) : ViewModel() {
+
+    private val poseMatcher = PoseMatcher()
+    private val coachEngine = CoachEngine()
+    private val autoCaptureController = AutoCaptureController()
+
+    private val _uiState = MutableStateFlow(CameraUiState())
+    val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var latestLuminance: Float = 128f
+
+    @Volatile
+    private var latestHorizonRollDeg: Float = 0f
+
+    @Volatile
+    private var currentPrefs: AppPreferences = AppPreferences()
+
+    private var countdownJobRunning = false
+
+    fun applyInitialPreferences(prefs: AppPreferences, preselectedPose: PoseDefinition?) {
+        currentPrefs = prefs
+        _uiState.update { state ->
+            state.copy(
+                useFrontCamera = if (state.activePose == null) prefs.defaultUseFrontCamera else state.useFrontCamera,
+                showGrid = prefs.gridVisible,
+                guidanceEnabled = prefs.guidanceEnabled,
+                voiceEnabled = prefs.voiceEnabled,
+                autoCaptureEnabled = prefs.autoCaptureEnabled,
+                timerSeconds = prefs.defaultTimerSeconds,
+                overlayTransform = state.overlayTransform.copy(
+                    style = prefs.overlayStyle,
+                    opacity = prefs.overlayOpacity
+                ),
+                activePose = preselectedPose ?: state.activePose
+            )
+        }
+        container.voiceCoach.applyConfig(
+            localeTag = prefs.speechLanguageTag,
+            rate = prefs.speechRate,
+            volume = prefs.speechVolume
+        )
+    }
+
+    fun startAiPipeline(maxPoses: Int = if (_uiState.value.mode == CameraMode.GROUP) 4 else 1) {
+        container.poseDetectorEngine.startThermalMonitoring { throttled ->
+            _uiState.update { it.copy(isThermallyThrottled = throttled) }
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(modelStatus = ModelStatus.Loading) }
+            val status = container.poseDetectorEngine.initializeLive(
+                maxPoses = maxPoses,
+                onDetection = ::onPoseDetected,
+                onError = { msg ->
+                    _uiState.update { it.copy(errorBanner = msg) }
+                }
+            )
+            _uiState.update { it.copy(modelStatus = status) }
+        }
+    }
+
+    fun stopAiPipeline() {
+        container.poseDetectorEngine.stopThermalMonitoring()
+        container.poseDetectorEngine.closeLive()
+        container.voiceCoach.stop()
+        poseMatcher.resetSmoothing()
+        coachEngine.reset()
+        autoCaptureController.reset()
+    }
+
+    fun onFrameAnalyzed(frame: AnalyzedFrame) {
+        latestLuminance = frame.meanLuminance
+        if (_uiState.value.modelStatus is ModelStatus.Ready) {
+            container.poseDetectorEngine.detectLiveAsync(
+                bitmap = frame.bitmap,
+                performanceMode = currentPrefs.performanceMode
+            )
+        } else {
+            // Update real luminance composition metric even if AI model is unavailable.
+            if (_uiState.value.mode == CameraMode.PHOTOGRAPHER) {
+                val comp = CompositionAnalyzer.analyze(null, latestLuminance, latestHorizonRollDeg)
+                _uiState.update { it.copy(composition = comp) }
+            }
+        }
+    }
+
+    fun onHorizonRollChanged(rollDeg: Float) {
+        latestHorizonRollDeg = rollDeg
+        val current = _uiState.value
+        if (current.mode == CameraMode.PHOTOGRAPHER) {
+            val comp = CompositionAnalyzer.analyze(
+                landmarks = current.liveLandmarks.takeIf { it.size >= 33 },
+                meanLuminance = latestLuminance,
+                horizonRollDeg = rollDeg
+            )
+            _uiState.update { it.copy(composition = comp) }
+        }
+    }
+
+    private fun onPoseDetected(detection: LivePoseDetection) {
+        val state = _uiState.value
+        val nowMs = System.currentTimeMillis()
+        val lowLight = latestLuminance < 58f
+        val primaryPose = detection.poses.firstOrNull().orEmpty()
+
+        // Experimental multi-person tracking path (Group Mode only)
+        if (state.mode == CameraMode.GROUP) {
+            val boxes = detection.poses.mapNotNull { person ->
+                val vis = person.filterIndexed { i, lm -> i in LandmarkIndices.CORE_FULL && lm.visibility >= 0.4f }
+                if (vis.size < 4) return@mapNotNull null
+                NormalizedRect(
+                    left = vis.minOf { it.x }.coerceIn(0f, 1f),
+                    top = vis.minOf { it.y }.coerceIn(0f, 1f),
+                    right = vis.maxOf { it.x }.coerceIn(0f, 1f),
+                    bottom = vis.maxOf { it.y }.coerceIn(0f, 1f)
+                )
+            }
+            val clipped = boxes.count { it.left < 0.03f || it.right > 0.97f || it.top < 0.03f || it.bottom > 0.97f }
+            val expected = state.activePose?.expectedPeople?.coerceAtLeast(2) ?: 2
+            val statusMsg = when {
+                boxes.isEmpty() -> "No people detected yet. Step back so everyone is visible."
+                clipped > 0 -> "Someone is close to the frame edge — step back slightly."
+                boxes.size < expected -> "Detected ${boxes.size} of $expected people. Move into frame."
+                else -> "All ${boxes.size} people framed clearly."
+            }
+            _uiState.update {
+                it.copy(
+                    liveLandmarks = primaryPose,
+                    liveAllPoses = detection.poses,
+                    liveImageWidth = detection.imageWidth,
+                    liveImageHeight = detection.imageHeight,
+                    lastInferenceMs = detection.inferenceTimeMs,
+                    multiPerson = MultiPersonResult(
+                        detectedCount = boxes.size,
+                        expectedCount = expected,
+                        boxes = boxes,
+                        clippedCount = clipped,
+                        statusMessage = statusMsg
+                    )
+                )
+            }
+            return
+        }
+
+        // Photographer Assistant mode
+        if (state.mode == CameraMode.PHOTOGRAPHER) {
+            val comp = CompositionAnalyzer.analyze(
+                landmarks = primaryPose.takeIf { it.size >= 33 },
+                meanLuminance = latestLuminance,
+                horizonRollDeg = latestHorizonRollDeg
+            )
+            _uiState.update {
+                it.copy(
+                    liveLandmarks = primaryPose,
+                    liveAllPoses = detection.poses,
+                    liveImageWidth = detection.imageWidth,
+                    liveImageHeight = detection.imageHeight,
+                    lastInferenceMs = detection.inferenceTimeMs,
+                    composition = comp
+                )
+            }
+            return
+        }
+
+        // Single-person Pose Coaching / Self-Photography mode (Priority AI path)
+        val ref = state.activePose
+        val match = if (ref != null && primaryPose.size >= 33) {
+            poseMatcher.evaluate(
+                detectedRaw = primaryPose,
+                referencePose = ref,
+                forceMirror = state.overlayTransform.mirrored,
+                lowLight = lowLight,
+                captureThresholdPercent = currentPrefs.autoThresholdPercent
+            )
+        } else if (primaryPose.isEmpty()) {
+            PoseMatchResult(
+                stage = AlignmentStage.NO_SUBJECT,
+                recommendedCorrection = if (lowLight) {
+                    "Lighting is low — move toward a light source."
+                } else {
+                    "Step into the frame to begin live coaching."
+                },
+                lowLightWarning = lowLight
+            )
+        } else {
+            PoseMatchResult(
+                stage = AlignmentStage.GETTING_STARTED,
+                detectionConfidence = 0.8f,
+                recommendedCorrection = "Pick a pose guide to start alignment coaching.",
+                lowLightWarning = lowLight
+            )
+        }
+
+        val coach = coachEngine.process(match, nowMs)
+        if (state.voiceEnabled && state.guidanceEnabled && coach.shouldSpeak && ref != null) {
+            val spoken = when (match.stage) {
+                AlignmentStage.READY_TO_CAPTURE -> "Your pose is ready."
+                else -> coach.instruction
+            }
+            container.voiceCoach.speak(spoken)
+        }
+
+        val autoTick = autoCaptureController.tick(
+            enabled = state.autoCaptureEnabled && ref != null && !state.isCapturing && !countdownJobRunning,
+            captureReady = match.captureReady,
+            stabilityDurationMs = (currentPrefs.autoStabilitySeconds * 1000f).toLong(),
+            nowMs = nowMs
+        )
+
+        _uiState.update {
+            it.copy(
+                liveLandmarks = primaryPose,
+                liveAllPoses = detection.poses,
+                liveImageWidth = detection.imageWidth,
+                liveImageHeight = detection.imageHeight,
+                lastInferenceMs = detection.inferenceTimeMs,
+                matchResult = match,
+                coachInstruction = coach.instruction,
+                autoCaptureProgress = autoTick.progress,
+                autoCaptureArmed = autoTick.isArmed
+            )
+        }
+
+        if (autoTick.shouldCapture) {
+            viewModelScope.launch { performCapture(triggeredByAuto = true) }
+        }
+    }
+
+    fun selectPose(pose: PoseDefinition?) {
+        poseMatcher.resetSmoothing()
+        coachEngine.reset()
+        autoCaptureController.reset()
+        _uiState.update { it.copy(activePose = pose, matchResult = PoseMatchResult()) }
+        if (pose != null) {
+            viewModelScope.launch { container.poseRepository.markUsed(pose.id) }
+        }
+    }
+
+    fun switchCamera() {
+        val nextFront = !_uiState.value.useFrontCamera
+        _uiState.update {
+            it.copy(
+                useFrontCamera = nextFront,
+                flashEnabled = if (nextFront) false else it.flashEnabled
+            )
+        }
+    }
+
+    fun toggleFlash() {
+        if (!_uiState.value.capabilities.hasFlash || _uiState.value.useFrontCamera) return
+        val next = !_uiState.value.flashEnabled
+        cameraManager.setFlashMode(next)
+        _uiState.update { it.copy(flashEnabled = next) }
+    }
+
+    fun setCapabilities(cap: CameraCapabilities) {
+        _uiState.update {
+            it.copy(
+                capabilities = cap,
+                flashEnabled = if (!cap.hasFlash) false else it.flashEnabled
+            )
+        }
+    }
+
+    fun setMode(mode: CameraMode) {
+        val prev = _uiState.value.mode
+        _uiState.update { it.copy(mode = mode, errorBanner = null) }
+        if ((prev == CameraMode.GROUP) != (mode == CameraMode.GROUP)) {
+            startAiPipeline(maxPoses = if (mode == CameraMode.GROUP) 4 else 1)
+        }
+    }
+
+    fun toggleGrid() { _uiState.update { it.copy(showGrid = !it.showGrid) } }
+    fun toggleGuidance() { _uiState.update { it.copy(guidanceEnabled = !it.guidanceEnabled) } }
+    fun toggleVoice() { _uiState.update { it.copy(voiceEnabled = !it.voiceEnabled) } }
+    fun toggleAutoCapture() {
+        autoCaptureController.reset()
+        _uiState.update { it.copy(autoCaptureEnabled = !it.autoCaptureEnabled, autoCaptureProgress = 0f, autoCaptureArmed = false) }
+    }
+    fun toggleBurst() { _uiState.update { it.copy(burstEnabled = !it.burstEnabled) } }
+    fun setTimerSeconds(sec: Int) { _uiState.update { it.copy(timerSeconds = sec.coerceIn(0, 30)) } }
+
+    fun cancelAutoOrTimer() {
+        autoCaptureController.cancel()
+        countdownJobRunning = false
+        _uiState.update { it.copy(activeCountdown = null, autoCaptureProgress = 0f, autoCaptureArmed = false) }
+    }
+
+    fun updateOverlayTransform(transform: (OverlayTransform) -> OverlayTransform) {
+        _uiState.update { it.copy(overlayTransform = transform(it.overlayTransform)) }
+    }
+
+    fun setOverlayStyle(style: OverlayStyle) {
+        updateOverlayTransform { it.copy(style = style, visible = true) }
+    }
+
+    fun resetOverlayPosition() {
+        updateOverlayTransform { it.copy(scale = 1.0f, offsetX = 0f, offsetY = 0f) }
+    }
+
+    fun triggerShutter() {
+        if (_uiState.value.isCapturing || countdownJobRunning) return
+        val timer = _uiState.value.timerSeconds
+        if (timer <= 0) {
+            autoCaptureController.onManualCapture(System.currentTimeMillis())
+            viewModelScope.launch { performCapture(triggeredByAuto = false) }
+        } else {
+            countdownJobRunning = true
+            viewModelScope.launch {
+                for (sec in timer downTo 1) {
+                    if (!countdownJobRunning) return@launch
+                    _uiState.update { it.copy(activeCountdown = sec) }
+                    if (currentPrefs.captureSoundEnabled) {
+                        container.voiceCoach.playCountdownTick(finalTick = sec == 1)
+                    }
+                    if (_uiState.value.voiceEnabled && sec <= 3) {
+                        container.voiceCoach.speak("$sec", flush = true)
+                    }
+                    delay(1000L)
+                }
+                countdownJobRunning = false
+                _uiState.update { it.copy(activeCountdown = null) }
+                autoCaptureController.onManualCapture(System.currentTimeMillis())
+                performCapture(triggeredByAuto = false)
+            }
+        }
+    }
+
+    private suspend fun performCapture(triggeredByAuto: Boolean) {
+        if (!container.galleryRepository.hasSufficientStorage()) {
+            _uiState.update {
+                it.copy(
+                    lowStorageWarning = true,
+                    errorBanner = "Low storage — free at least 25 MB before capturing more photos."
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isCapturing = true, lowStorageWarning = false, errorBanner = null) }
+        val state = _uiState.value
+        val burstCount = if (state.burstEnabled && !triggeredByAuto) 3 else 1
+        val burstGroupId = if (burstCount > 1) UUID.randomUUID().toString().take(8) else null
+
+        val capturedEntries = mutableListOf<Triple<java.io.File, com.example.domain.model.BestShotMetrics, Int?>>()
+        try {
+            for (i in 0 until burstCount) {
+                val file = container.galleryRepository.createOutputFile(
+                    suffix = if (burstCount > 1) "_b${i + 1}" else ""
+                )
+                cameraManager.capturePhoto(file)
+                if (currentPrefs.captureSoundEnabled) {
+                    container.voiceCoach.playShutterSound()
+                }
+                val metrics = cameraManager.latestFrameMetrics
+                    ?: BestShotEvaluator.evaluate(ByteArray(0), 0, 0)
+                val align = state.activePose?.let {
+                    state.matchResult.alignmentPercent.takeIf { p -> p > 0 }
+                }
+                capturedEntries += Triple(file, metrics, align)
+                if (i < burstCount - 1) delay(280L)
+            }
+
+            val bestIdx = if (capturedEntries.size > 1) {
+                BestShotEvaluator.pickBestIndex(capturedEntries.map { it.second })
+            } else -1
+
+            var lastPath: String? = null
+            capturedEntries.forEachIndexed { idx, (file, metrics, align) ->
+                val saved = container.galleryRepository.recordCapturedPhoto(
+                    file = file,
+                    poseId = state.activePose?.id,
+                    poseName = state.activePose?.name,
+                    alignmentPercent = align,
+                    sharpnessScore = metrics.sharpnessScore,
+                    exposureScore = metrics.exposureScore,
+                    framingScore = metrics.framingScore,
+                    isBurstBest = idx == bestIdx,
+                    burstGroupId = burstGroupId
+                )
+                lastPath = saved.filePath
+            }
+
+            if (state.voiceEnabled) {
+                container.voiceCoach.speak("Photo captured.")
+            }
+
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    lastCapturedPath = lastPath,
+                    successToast = if (burstCount > 1) "Saved 3-shot burst (best frame flagged)" else "Photo saved privately"
+                )
+            }
+        } catch (e: Throwable) {
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    errorBanner = e.message ?: "Unable to capture photo right now."
+                )
+            }
+        }
+    }
+
+    fun dismissError() { _uiState.update { it.copy(errorBanner = null) } }
+    fun dismissToast() { _uiState.update { it.copy(successToast = null) } }
+    fun setError(message: String) { _uiState.update { it.copy(errorBanner = message) } }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopAiPipeline()
+    }
+}
