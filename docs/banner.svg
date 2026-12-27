@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="PosePilot: Pose better. Capture better.">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1020" />
+      <stop offset="55%" stop-color="#101830" />
+      <stop offset="100%" stop-color="#0B162C" />
+    </linearGradient>
+    <radialGradient id="glow" cx="22%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="320" rx="20" fill="url(#glow)" />
+
+  <!-- Subtle rule-of-thirds grid -->
+  <g stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1">
+    <line x1="400" y1="0" x2="400" y2="320" />
+    <line x1="800" y1="0" x2="800" y2="320" />
+    <line x1="0" y1="107" x2="1200" y2="107" />
+    <line x1="0" y1="213" x2="1200" y2="213" />
+  </g>
+
+  <!-- Viewfinder corner brackets -->
+  <g fill="none" stroke="url(#accent)" stroke-width="3" stroke-linecap="round" stroke-opacity="0.85">
+    <path d="M44 76 V44 H76" />
+    <path d="M1124 44 H1156 V76" />
+    <path d="M44 244 V276 H76" />
+    <path d="M1124 276 H1156 V244" />
+  </g>
+
+  <!-- Minimal pose skeleton emblem -->
+  <g transform="translate(150 58)">
+    <rect x="0" y="0" width="164" height="204" rx="22" fill="#0F172A" fill-opacity="0.72" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="1.5" />
+    <g fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="82" cy="46" r="14" />
+      <line x1="82" y1="60" x2="82" y2="112" />
+      <path d="M48 80 L82 72 L116 86 L124 66" />
+      <path d="M62 162 L76 112 L94 112 L106 162" />
+    </g>
+    <g fill="#E2E8F0">
+      <circle cx="82" cy="72" r="4.5" />
+      <circle cx="48" cy="80" r="4" />
+      <circle cx="116" cy="86" r="4" />
+      <circle cx="124" cy="66" r="4" fill="#34D399" />
+      <circle cx="76" cy="112" r="4" />
+      <circle cx="94" cy="112" r="4" />
+      <circle cx="62" cy="162" r="4" />
+      <circle cx="106" cy="162" r="4" />
+    </g>
+  </g>
+
+  <!-- Title & tagline -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="360" y="150" fill="#F8FAFC" font-size="72" font-weight="700" letter-spacing="-1.5">PosePilot</text>
+    <text x="362" y="198" fill="#CBD5E1" font-size="28" font-weight="400">Pose better. Capture better.</text>
+    <rect x="362" y="220" width="96" height="4" rx="2" fill="url(#accent)" />
+    <text x="476" y="228" fill="#94A3B8" font-size="16" font-weight="500" letter-spacing="0.4">OFFLINE ANDROID POSE &amp; PHOTOGRAPHY COACH</text>
+  </g>
+</svg>
