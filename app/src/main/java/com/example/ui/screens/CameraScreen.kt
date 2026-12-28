@@ -66,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +113,7 @@ import com.example.domain.model.OverlayStyle
 import com.example.domain.model.OverlayTransform
 import com.example.domain.model.PoseDefinition
 import com.example.domain.model.PoseLandmark
+import com.example.domain.photography.GroupFramingEvaluator
 import com.example.domain.photography.HorizonTracker
 import com.example.ui.components.AlignmentPill
 import com.example.ui.components.PoseFigureCanvas
@@ -444,6 +446,56 @@ fun CameraScreen(
                     hasActivePose = state.activePose != null,
                     showAlignmentPercent = prefs.showAlignmentPercent
                 )
+            }
+
+            if (state.mode == CameraMode.GROUP) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "People:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(start = 6.dp, end = 2.dp)
+                            )
+                            (2..GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE).forEach { count ->
+                                val selected = state.groupExpectedCount == count
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { viewModel.setGroupExpectedCount(count) }
+                                        .testTag("group_count_$count")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (state.isThermallyThrottled) {
@@ -870,13 +922,26 @@ private fun GroupBoxesOverlayLayer(
             val right = maxOf(p1.x, p2.x)
             val top = minOf(p1.y, p2.y)
             val bottom = maxOf(p1.y, p2.y)
-            val edgeWarn = box.left < 0.03f || box.right > 0.97f || box.top < 0.03f || box.bottom > 0.97f
+            val edgeWarn = GroupFramingEvaluator.isClipped(box)
+            val boxColor = if (edgeWarn) AlignmentAlmost else AlignmentReady
+            val width = (right - left).coerceAtLeast(16f)
+            val height = (bottom - top).coerceAtLeast(16f)
             drawRect(
-                color = if (edgeWarn) AlignmentAlmost else AlignmentReady,
+                color = boxColor.copy(alpha = 0.45f),
                 topLeft = Offset(left, top),
-                size = Size((right - left).coerceAtLeast(10f), (bottom - top).coerceAtLeast(10f)),
-                style = Stroke(width = 4f)
+                size = Size(width, height),
+                style = Stroke(width = 2.5f)
             )
+            val corner = minOf(24f, width * 0.25f, height * 0.15f)
+            val stroke = 5f
+            drawLine(boxColor, Offset(left, top), Offset(left + corner, top), stroke)
+            drawLine(boxColor, Offset(left, top), Offset(left, top + corner), stroke)
+            drawLine(boxColor, Offset(right - corner, top), Offset(right, top), stroke)
+            drawLine(boxColor, Offset(right, top), Offset(right, top + corner), stroke)
+            drawLine(boxColor, Offset(left, bottom), Offset(left + corner, bottom), stroke)
+            drawLine(boxColor, Offset(left, bottom - corner), Offset(left, bottom), stroke)
+            drawLine(boxColor, Offset(right - corner, bottom), Offset(right, bottom), stroke)
+            drawLine(boxColor, Offset(right, bottom - corner), Offset(right, bottom), stroke)
         }
     }
 }

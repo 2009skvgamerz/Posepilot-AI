@@ -418,8 +418,9 @@ private fun PhotoFullscreenPreview(
                     color = Color.White.copy(alpha = 0.78f)
                 )
                 if (photo.sharpnessScore != null && photo.exposureScore != null) {
+                    val framingPart = photo.framingScore?.let { " • Framing ${it.toInt()}" }.orEmpty()
                     Text(
-                        text = "Technical metrics — Sharpness ${photo.sharpnessScore.toInt()} • Exposure ${photo.exposureScore.toInt()}" +
+                        text = "Technical metrics — Sharpness ${photo.sharpnessScore.toInt()} • Exposure ${photo.exposureScore.toInt()}$framingPart" +
                             (if (photo.isBurstBest) " • Best in burst" else ""),
                         style = MaterialTheme.typography.labelSmall,
                         color = AlignmentReady

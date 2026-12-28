@@ -180,7 +180,10 @@ class GalleryRepository(
      * Evaluates technical sharpness and exposure directly from a saved JPEG file
      * (downsampled safely to ~192px max side to avoid memory spikes).
      */
-    suspend fun evaluateSavedJpeg(file: File): BestShotMetrics? = withContext(Dispatchers.IO) {
+    suspend fun evaluateSavedJpeg(
+        file: File,
+        framingCompleteness: Float = 0.8f
+    ): BestShotMetrics? = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() <= 0L) return@withContext null
         runCatching {
             val targetMax = 192
@@ -215,7 +218,7 @@ class GalleryRepository(
                     val b = p and 0xFF
                     luma[i] = ((r * 77 + g * 150 + b * 29) shr 8).coerceIn(0, 255).toByte()
                 }
-                BestShotEvaluator.evaluate(luma, w, h)
+                BestShotEvaluator.evaluate(luma, w, h, framingCompleteness)
             } finally {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }

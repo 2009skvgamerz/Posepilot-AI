@@ -209,7 +209,9 @@ fun SettingsScreen(
                         selected = prefs.performanceMode == mode,
                         onClick = { onUpdatePrefs { it.copy(performanceMode = mode) } },
                         label = { Text("${mode.label} (~${mode.targetFps} fps)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("perf_mode_${mode.name.lowercase()}")
                     )
                 }
             }
@@ -279,16 +281,22 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onClearCache,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_clear_cache")
                     ) { Text("Clear Cache") }
                     OutlinedButton(
                         onClick = onReverifyModel,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_verify_model")
                     ) { Text("Verify AI Model") }
                 }
                 OutlinedButton(
                     onClick = { confirmDeleteCustom = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_delete_custom_poses")
                 ) {
                     Text("Delete Saved Custom Poses", color = MaterialTheme.colorScheme.error)
                 }

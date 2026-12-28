@@ -29,6 +29,7 @@ import com.example.domain.model.PoseDefinition
 import com.example.domain.model.PoseLandmark
 import com.example.domain.model.PoseMatchResult
 import com.example.domain.photography.CompositionAnalyzer
+import com.example.domain.photography.GroupFramingEvaluator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +59,7 @@ data class CameraUiState(
     val cameraReady: Boolean = false,
     val cameraBindError: String? = null,
     val burstEnabled: Boolean = false,
+    val groupExpectedCount: Int = 2,
     val modelStatus: ModelStatus = ModelStatus.Loading,
     val isThermallyThrottled: Boolean = false,
     val thermalLevel: ThermalLevel = ThermalLevel.NORMAL,
@@ -127,6 +129,9 @@ class CameraViewModel(
 
     @Volatile
     private var latestHorizonRollDeg: Float = 0f
+
+    @Volatile
+    private var latestFramingCompleteness: Float = 0.8f
 
     @Volatile
     private var currentPrefs: AppPreferences = AppPreferences()
@@ -273,7 +278,7 @@ class CameraViewModel(
         val state = _uiState.value
         val nowMs = System.currentTimeMillis()
         val lowLight = latestLuminance < 58f
-        val expected = state.activePose?.expectedPeople?.coerceAtLeast(2) ?: 2
+        val expected = state.groupExpectedCount.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
 
         // Validate every detected candidate before adaptive temporal confirmation across all camera modes.
         val validPoses = HumanPresenceValidator.filterValidPoses(detection.poses)
@@ -348,38 +353,21 @@ class CameraViewModel(
 
         // Experimental multi-person tracking path (Group Mode only)
         if (state.mode == CameraMode.GROUP) {
-            val boxes = confirmedPoses.mapNotNull { person ->
-                val vis = HumanPresenceValidator.boxAnchorLandmarks(person)
-                if (vis.size < 4) return@mapNotNull null
-                NormalizedRect(
-                    left = vis.minOf { it.x }.coerceIn(0f, 1f),
-                    top = vis.minOf { it.y }.coerceIn(0f, 1f),
-                    right = vis.maxOf { it.x }.coerceIn(0f, 1f),
-                    bottom = vis.maxOf { it.y }.coerceIn(0f, 1f)
-                )
-            }
-            val clipped = boxes.count { it.left < 0.03f || it.right > 0.97f || it.top < 0.03f || it.bottom > 0.97f }
-            val statusMsg = when {
-                boxes.isEmpty() -> HumanPresenceValidator.NO_PERSON_MESSAGE
-                clipped > 0 -> "Someone is close to the frame edge — step back slightly."
-                boxes.size < expected -> "Detected ${boxes.size} of $expected people. Move into frame."
-                else -> "All ${boxes.size} people framed clearly."
-            }
+            val groupEval = GroupFramingEvaluator.evaluate(
+                confirmedPoses = confirmedPoses,
+                expectedPeople = expected,
+                lowLight = lowLight
+            )
+            latestFramingCompleteness = groupEval.framingCompleteness
             _liveState.update {
                 it.copy(
                     liveLandmarks = primaryPose,
                     liveAllPoses = confirmedPoses,
                     liveImageWidth = detection.imageWidth,
                     liveImageHeight = detection.imageHeight,
-                    hasValidPerson = boxes.isNotEmpty(),
+                    hasValidPerson = groupEval.result.detectedCount > 0,
                     lastInferenceMs = detection.inferenceTimeMs,
-                    multiPerson = MultiPersonResult(
-                        detectedCount = boxes.size,
-                        expectedCount = expected,
-                        boxes = boxes,
-                        clippedCount = clipped,
-                        statusMessage = statusMsg
-                    )
+                    multiPerson = groupEval.result
                 )
             }
             return
@@ -393,6 +381,12 @@ class CameraViewModel(
                 horizonRollDeg = latestHorizonRollDeg,
                 isFrontCamera = state.useFrontCamera
             )
+            latestFramingCompleteness = when {
+                !comp.hasSubject -> 0.4f
+                comp.headCutOff && comp.feetCutOff -> 0.45f
+                comp.headCutOff || comp.feetCutOff -> 0.68f
+                else -> 1.0f
+            }
             _liveState.update {
                 it.copy(
                     liveLandmarks = primaryPose,
@@ -449,6 +443,12 @@ class CameraViewModel(
             stabilityDurationMs = (currentPrefs.autoStabilitySeconds * 1000f).toLong(),
             nowMs = nowMs
         )
+
+        latestFramingCompleteness = if (ref == null) {
+            0.85f
+        } else {
+            (1f - match.missingLandmarks.size * 0.12f).coerceIn(0.35f, 1.0f)
+        }
 
         val warningJoints = if (match.unmatchedJoints.isEmpty()) {
             emptySet()
@@ -536,7 +536,14 @@ class CameraViewModel(
         poseMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
-        _uiState.update { it.copy(activePose = pose) }
+        _uiState.update { state ->
+            val nextExpected = if (pose != null && pose.expectedPeople >= 2) {
+                pose.expectedPeople.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
+            } else {
+                state.groupExpectedCount
+            }
+            state.copy(activePose = pose, groupExpectedCount = nextExpected)
+        }
         _liveState.update {
             it.copy(
                 matchResult = PoseMatchResult(),
@@ -548,6 +555,11 @@ class CameraViewModel(
         if (pose != null) {
             viewModelScope.launch { container.poseRepository.markUsed(pose.id) }
         }
+    }
+
+    fun setGroupExpectedCount(count: Int) {
+        val clamped = count.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
+        _uiState.update { it.copy(groupExpectedCount = clamped) }
     }
 
     fun switchCamera() {
@@ -687,18 +699,22 @@ class CameraViewModel(
         val burstGroupId = if (burstCount > 1) UUID.randomUUID().toString().take(8) else null
 
         val capturedEntries = mutableListOf<Triple<java.io.File, com.example.domain.model.BestShotMetrics, Int?>>()
+        var currentFile: java.io.File? = null
         try {
             for (i in 0 until burstCount) {
                 val file = container.galleryRepository.createOutputFile(
                     suffix = if (burstCount > 1) "_b${i + 1}" else ""
                 )
+                currentFile = file
                 cameraManager.capturePhoto(file)
+                currentFile = null
                 if (currentPrefs.captureSoundEnabled) {
                     container.voiceCoach.playShutterSound()
                 }
-                val metrics = container.galleryRepository.evaluateSavedJpeg(file)
+                val framing = latestFramingCompleteness
+                val metrics = container.galleryRepository.evaluateSavedJpeg(file, framing)
                     ?: cameraManager.latestFrameMetrics
-                    ?: BestShotEvaluator.evaluate(ByteArray(0), 0, 0)
+                    ?: BestShotEvaluator.evaluate(ByteArray(0), 0, 0, framing)
                 val align = state.activePose
                     ?.takeIf { _liveState.value.hasValidPerson }
                     ?.let { _liveState.value.matchResult.alignmentPercent.takeIf { p -> p > 0 } }
@@ -738,6 +754,9 @@ class CameraViewModel(
                 )
             }
         } catch (e: Throwable) {
+            // Avoid leaving orphaned unindexed burst JPEGs behind on failure.
+            currentFile?.let { f -> runCatching { if (f.exists()) f.delete() } }
+            capturedEntries.forEach { (f, _, _) -> runCatching { if (f.exists()) f.delete() } }
             _uiState.update {
                 it.copy(
                     isCapturing = false,

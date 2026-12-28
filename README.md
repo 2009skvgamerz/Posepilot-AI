@@ -45,9 +45,9 @@
 | Mode | Purpose |
 |---|---|
 | **Pose Coach** | Match a reference pose with live feedback |
-| **Photographer** | Framing, headroom, cut-off feet, brightness and horizon level |
-| **Self Timer** | Timed self-portraits with pose guidance |
-| **Group (Experimental)** | Detects up to 4 people and checks framing; does not score poses |
+| **Photographer** | Preview-aligned framing box, headroom/feet edge warnings, flat-safe horizon level and brightness |
+| **Self Timer** | Auto-enabled 5 s default timer, high-contrast countdown ring and audible ticks |
+| **Group (Experimental)** | Choose 2–4 people, preview-aligned boxes and edge warnings; does not score poses |
 
 ## Install
 
@@ -181,12 +181,14 @@ The workflow in `.github/workflows/release-apk.yml` runs only when started manua
 
 ## Testing
 
-The project has JVM tests covering presence validation, pose logic, aspect-ratio normalization, EXIF transforms, frame gating, storage guards and camera helpers. Before a release, also check on a real device:
+The project has 53 JVM and Robolectric tests covering presence validation, pose matching, aspect-ratio normalization, EXIF transforms, horizon and composition math, group framing, best-shot burst ranking, frame gating, storage guards and camera helpers. Before a release, also check on a real device:
 
 - [ ] Everything works in Airplane Mode
 - [ ] Blankets, books and furniture show "No person detected"
 - [ ] Close-up, waist-up, sideways and full-body shots are tracked
 - [ ] Front and rear captures are correct and contain no overlays
+- [ ] Horizon level (portrait, landscape, flat), custom pose import and 3-style preview behave correctly
+- [ ] Group mode (2–4 people) and 3-shot burst best-shot ranking work smoothly on budget hardware
 - [ ] Heat warnings and frame-rate reduction behave correctly
 - [ ] Export works on both old and new Android versions
 
@@ -199,9 +201,9 @@ The project has JVM tests covering presence validation, pose logic, aspect-ratio
 
 ## Known limitations
 
-- **Couple and group poses:** only one person is scored.
+- **Couple and group poses:** experimental mode tracks framing and edge clipping for 2–4 people; only one person is pose-scored.
 - **Updates:** CI generates a new debug key on every run, so a new APK cannot install over an older one.
-- **Physical-device verification:** EXIF photo import, Android 7–9 export permission prompts, saved-JPEG best-shot scoring, aspect-corrected pose matching, and close-up/thermal tracking still need testing on real phones.
+- **Physical-device verification:** real photo-picker imports, horizon/flat-phone accuracy, front/rear framing boxes, 3-shot burst best-shot ranking, Android 7–9 export permission prompts, and close-up/thermal tracking still need testing on real phones.
 
 ## Contributing
 
