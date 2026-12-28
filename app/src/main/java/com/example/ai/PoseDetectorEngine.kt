@@ -373,33 +373,38 @@ class PoseDetectorEngine(
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     ?: error("Unable to prepare image format for pose analysis.")
             }
+            val copied = safeBitmap !== bitmap
 
-            val baseOptions = BaseOptions.builder()
-                .setModelAssetPath(AppConfig.POSE_MODEL_ASSET)
-                .setDelegate(Delegate.CPU)
-                .build()
-            val options = PoseLandmarker.PoseLandmarkerOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.IMAGE)
-                .setNumPoses(1)
-                .setMinPoseDetectionConfidence(0.60f)
-                .setMinPosePresenceConfidence(0.60f)
-                .build()
+            try {
+                val baseOptions = BaseOptions.builder()
+                    .setModelAssetPath(AppConfig.POSE_MODEL_ASSET)
+                    .setDelegate(Delegate.CPU)
+                    .build()
+                val options = PoseLandmarker.PoseLandmarkerOptions.builder()
+                    .setBaseOptions(baseOptions)
+                    .setRunningMode(RunningMode.IMAGE)
+                    .setNumPoses(1)
+                    .setMinPoseDetectionConfidence(0.60f)
+                    .setMinPosePresenceConfidence(0.60f)
+                    .build()
 
-            PoseLandmarker.createFromOptions(context, options).use { detector ->
-                val mpImage = BitmapImageBuilder(safeBitmap).build()
-                val res = detector.detect(mpImage)
-                val first = res.landmarks().firstOrNull()
-                    ?: error("No person detected in this photo. Try a clearer full-body or upper-body shot.")
-                first.map { lm ->
-                    PoseLandmark(
-                        x = lm.x(),
-                        y = lm.y(),
-                        z = lm.z(),
-                        visibility = lm.visibility().orElse(0f),
-                        presence = lm.presence().orElse(0f)
-                    )
+                PoseLandmarker.createFromOptions(context, options).use { detector ->
+                    val mpImage = BitmapImageBuilder(safeBitmap).build()
+                    val res = detector.detect(mpImage)
+                    val first = res.landmarks().firstOrNull()
+                        ?: error("No person detected in this photo. Try a clearer full-body or upper-body shot.")
+                    first.map { lm ->
+                        PoseLandmark(
+                            x = lm.x(),
+                            y = lm.y(),
+                            z = lm.z(),
+                            visibility = lm.visibility().orElse(0f),
+                            presence = lm.presence().orElse(0f)
+                        )
+                    }
                 }
+            } finally {
+                if (copied && !safeBitmap.isRecycled) safeBitmap.recycle()
             }
         }
     }

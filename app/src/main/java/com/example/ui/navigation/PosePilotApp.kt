@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -39,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -310,8 +312,10 @@ fun PosePilotApp(
                                     },
                                     onDeleteCustom = { appViewModel.deleteCustomPose(pose.id) }
                                 )
-                            } else {
-                                navController.popBackStack()
+                            } else if (allPoses.isNotEmpty()) {
+                                LaunchedEffect(id) {
+                                    navController.popBackStack()
+                                }
                             }
                         }
 
@@ -330,8 +334,10 @@ fun PosePilotApp(
                                         navController.navigate(Routes.cameraRoute(pose.id))
                                     }
                                 )
-                            } else {
-                                navController.popBackStack()
+                            } else if (allPoses.isNotEmpty()) {
+                                LaunchedEffect(id) {
+                                    navController.popBackStack()
+                                }
                             }
                         }
 
@@ -454,6 +460,7 @@ private fun PosePilotBottomBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable { onSelectTab(tab.route) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)

@@ -178,12 +178,10 @@ class CameraManager(private val context: Context) {
                     .build()
                 imageAnalysis = analysis
 
-                if (analysisExecutor == null || analysisExecutor?.isShutdown == true) {
-                    analysisExecutor = Executors.newSingleThreadExecutor { runnable ->
+                val executor = analysisExecutor?.takeUnless { it.isShutdown }
+                    ?: Executors.newSingleThreadExecutor { runnable ->
                         Thread(runnable, "posepilot-analysis").apply { isDaemon = true }
-                    }
-                }
-                val executor = analysisExecutor!!
+                    }.also { analysisExecutor = it }
 
                 analysis.setAnalyzer(executor) { proxy ->
                     processImageProxy(

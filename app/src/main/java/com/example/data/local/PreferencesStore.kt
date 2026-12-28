@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -16,7 +17,9 @@ import com.example.domain.model.OverlayStyle
 import com.example.domain.model.PerformanceMode
 import com.example.domain.model.ThemeOption
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.posePilotDataStore: DataStore<Preferences> by preferencesDataStore(name = "posepilot_prefs")
 
@@ -45,7 +48,11 @@ class PreferencesStore(private val context: Context) {
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
     }
 
-    val preferencesFlow: Flow<AppPreferences> = context.posePilotDataStore.data.map { p ->
+    val preferencesFlow: Flow<AppPreferences> = context.posePilotDataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { p ->
         AppPreferences(
             onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
             themeOption = enumOrDefault(p[Keys.THEME], ThemeOption.DARK),

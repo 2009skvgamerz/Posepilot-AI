@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,7 +98,12 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(statusMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
                         TextButton(onClick = onDismissMessage) { Text("OK") }
                     }
                 }
@@ -115,7 +121,10 @@ fun SettingsScreen(
                     onUpdatePrefs { it.copy(captureSoundEnabled = v) }
                 }
                 Text("Default Timer", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     listOf(0 to "Off", 3 to "3s", 5 to "5s", 10 to "10s").forEach { (sec, label) ->
                         FilterChip(
                             selected = prefs.defaultTimerSeconds == sec,
@@ -125,7 +134,10 @@ fun SettingsScreen(
                     }
                 }
                 Text("Preferred Image Quality", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     ImageQualityOption.entries.forEach { q ->
                         FilterChip(
                             selected = prefs.imageQuality == q,
@@ -161,7 +173,10 @@ fun SettingsScreen(
                         valueRange = 0.2f..1.0f
                     )
                     Text("Language", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         availableLocales.forEach { (tag, label) ->
                             FilterChip(
                                 selected = prefs.speechLanguageTag == tag,
@@ -188,7 +203,10 @@ fun SettingsScreen(
                     valueRange = 65f..95f
                 )
                 Text("Default Overlay Style", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OverlayStyle.entries.forEach { st ->
                         FilterChip(
                             selected = prefs.overlayStyle == st,
@@ -219,7 +237,10 @@ fun SettingsScreen(
             // APPEARANCE
             SettingsGroup("Appearance") {
                 Text("Theme", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     ThemeOption.entries.forEach { t ->
                         FilterChip(
                             selected = prefs.themeOption == t,
@@ -230,7 +251,10 @@ fun SettingsScreen(
                     }
                 }
                 Text("Accent Color", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     AccentOption.entries.forEach { a ->
                         FilterChip(
                             selected = prefs.accentOption == a,

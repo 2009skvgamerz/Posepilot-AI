@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -33,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +50,7 @@ import com.example.domain.model.OverlayStyle
 import com.example.domain.model.PoseDefinition
 import com.example.ui.components.PoseFigureCanvas
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PoseDetailScreen(
     pose: PoseDefinition,
@@ -58,6 +63,7 @@ fun PoseDetailScreen(
 ) {
     BackHandler(onBack = onBack)
     var previewStyle by remember(defaultOverlayStyle) { mutableStateOf(defaultOverlayStyle) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -78,7 +84,10 @@ fun PoseDetailScreen(
                 }
                 Row {
                     if (pose.isCustom) {
-                        IconButton(onClick = { onDeleteCustom(); onBack() }) {
+                        IconButton(
+                            onClick = { confirmDelete = true },
+                            modifier = Modifier.testTag("detail_delete_custom_button")
+                        ) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete custom pose", tint = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -144,9 +153,10 @@ fun PoseDetailScreen(
             }
 
             // Metadata Badges
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MetaTag(pose.category.label)
                 MetaTag(pose.difficulty.label)
@@ -247,6 +257,28 @@ fun PoseDetailScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete Custom Pose?") },
+            text = { Text("“${pose.name}” will be permanently removed from this device.") },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDelete = false
+                        onDeleteCustom()
+                        onBack()
+                    }
+                ) {
+                    Text("Delete")
+                }
+            }
+        )
     }
 }
 

@@ -133,7 +133,11 @@ fun GalleryScreen(
                 if (intent != null) {
                     runCatching {
                         context.startActivity(android.content.Intent.createChooser(intent, "Share photo"))
+                    }.onFailure {
+                        localNotice = "No compatible share app found on this device."
                     }
+                } else {
+                    localNotice = "Unable to share this photo."
                 }
             },
             onDelete = { pendingDeleteIds = listOf(activePreview.id) }
