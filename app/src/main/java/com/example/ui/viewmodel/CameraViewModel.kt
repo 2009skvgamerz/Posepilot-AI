@@ -53,6 +53,7 @@ data class CameraUiState(
     val autoCaptureEnabled: Boolean = false,
     val timerSeconds: Int = 0,
     val activeCountdown: Int? = null,
+    val countdownTotalSeconds: Int = 0,
     val isCapturing: Boolean = false,
     val cameraReady: Boolean = false,
     val cameraBindError: String? = null,
@@ -249,7 +250,8 @@ class CameraViewModel(
             val rawComp = CompositionAnalyzer.analyze(
                 landmarks = validLandmarks,
                 meanLuminance = latestLuminance,
-                horizonRollDeg = rollDeg
+                horizonRollDeg = rollDeg,
+                isFrontCamera = _uiState.value.useFrontCamera
             )
             val comp = if (validLandmarks == null) {
                 rawComp.copy(
@@ -388,7 +390,8 @@ class CameraViewModel(
             val comp = CompositionAnalyzer.analyze(
                 landmarks = primaryPose,
                 meanLuminance = latestLuminance,
-                horizonRollDeg = latestHorizonRollDeg
+                horizonRollDeg = latestHorizonRollDeg,
+                isFrontCamera = state.useFrontCamera
             )
             _liveState.update {
                 it.copy(
@@ -595,7 +598,14 @@ class CameraViewModel(
     fun setMode(mode: CameraMode) {
         val prev = _uiState.value.mode
         clearLiveDetection()
-        _uiState.update { it.copy(mode = mode, errorBanner = null) }
+        _uiState.update { state ->
+            val nextTimer = if (mode == CameraMode.SELF && state.timerSeconds == 0) {
+                currentPrefs.defaultTimerSeconds.takeIf { it > 0 } ?: 5
+            } else {
+                state.timerSeconds
+            }
+            state.copy(mode = mode, timerSeconds = nextTimer, errorBanner = null)
+        }
         if ((prev == CameraMode.GROUP) != (mode == CameraMode.GROUP)) {
             startAiPipeline(maxPoses = if (mode == CameraMode.GROUP) 4 else 1)
         }
@@ -615,7 +625,7 @@ class CameraViewModel(
     fun cancelAutoOrTimer() {
         autoCaptureController.cancel()
         countdownJobRunning = false
-        _uiState.update { it.copy(activeCountdown = null) }
+        _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
         _liveState.update { it.copy(autoCaptureProgress = 0f, autoCaptureArmed = false) }
     }
 
@@ -639,6 +649,7 @@ class CameraViewModel(
             viewModelScope.launch { performCapture(triggeredByAuto = false) }
         } else {
             countdownJobRunning = true
+            _uiState.update { it.copy(countdownTotalSeconds = timer, activeCountdown = timer) }
             viewModelScope.launch {
                 for (sec in timer downTo 1) {
                     if (!countdownJobRunning) return@launch
@@ -652,7 +663,7 @@ class CameraViewModel(
                     delay(1000L)
                 }
                 countdownJobRunning = false
-                _uiState.update { it.copy(activeCountdown = null) }
+                _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
                 autoCaptureController.onManualCapture(System.currentTimeMillis())
                 performCapture(triggeredByAuto = false)
             }

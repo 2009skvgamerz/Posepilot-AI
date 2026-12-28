@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
 import com.example.domain.matching.CoordMapper
+import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.PoseValidator
 import com.example.domain.model.PoseCategory
 import com.example.domain.model.PoseDefinition
@@ -47,7 +48,11 @@ data class LibraryFilterState(
 sealed class ImportPoseState {
     data object Idle : ImportPoseState()
     data object Processing : ImportPoseState()
-    data class Preview(val landmarks: List<PoseLandmark>, val suggestedName: String) : ImportPoseState()
+    data class Preview(
+        val landmarks: List<PoseLandmark>,
+        val suggestedName: String,
+        val suggestedFraming: PoseFraming = PoseFraming.UPPER_BODY
+    ) : ImportPoseState()
     data class Error(val message: String) : ImportPoseState()
     data object Saved : ImportPoseState()
 }
@@ -178,12 +183,23 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
             val analyzedWidth = uprightBitmap.width
             val analyzedHeight = uprightBitmap.height
-            val result = container.poseDetectorEngine.detectStaticImage(uprightBitmap)
-            uprightBitmap.recycle()
+            val result = try {
+                container.poseDetectorEngine.detectStaticImage(uprightBitmap)
+            } finally {
+                if (!uprightBitmap.isRecycled) uprightBitmap.recycle()
+            }
 
             result.onSuccess { rawLandmarks ->
+                val presence = HumanPresenceValidator.validate(rawLandmarks)
+                if (!presence.isValid) {
+                    _importState.value = ImportPoseState.Error(
+                        "No clear person detected in this photo. Choose a photo showing at least your head and shoulders clearly."
+                    )
+                    return@onSuccess
+                }
                 val isotropic = CoordMapper.toIsotropic(rawLandmarks, analyzedWidth, analyzedHeight)
-                val validation = PoseValidator.validateLandmarks(isotropic, PoseFraming.UPPER_BODY)
+                val inferredFraming = PoseValidator.inferFraming(isotropic)
+                val validation = PoseValidator.validateLandmarks(isotropic, inferredFraming)
                 if (!validation.isValid) {
                     _importState.value = ImportPoseState.Error(
                         "Pose landmarks were incomplete (${validation.errors.firstOrNull() ?: "unclear subject"}). Try a clearer photo."
@@ -191,7 +207,8 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     _importState.value = ImportPoseState.Preview(
                         landmarks = isotropic,
-                        suggestedName = "Custom Pose"
+                        suggestedName = "Custom Pose",
+                        suggestedFraming = inferredFraming
                     )
                 }
             }.onFailure { e ->

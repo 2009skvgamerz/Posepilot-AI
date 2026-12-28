@@ -101,7 +101,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.ai.FrameGate
 import com.example.ai.ThermalLevel
+import com.example.domain.matching.CoordMapper
 import com.example.domain.matching.HumanPresenceValidator
+import com.example.domain.matching.PreviewScaleMode
 import com.example.domain.model.AlignmentStage
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.CameraMode
@@ -109,6 +111,7 @@ import com.example.domain.model.ModelStatus
 import com.example.domain.model.OverlayStyle
 import com.example.domain.model.OverlayTransform
 import com.example.domain.model.PoseDefinition
+import com.example.domain.model.PoseLandmark
 import com.example.domain.photography.HorizonTracker
 import com.example.ui.components.AlignmentPill
 import com.example.ui.components.PoseFigureCanvas
@@ -189,7 +192,7 @@ fun CameraScreen(
                     hasCameraPermission = granted
                     if (granted) {
                         viewModel.startAiPipeline()
-                        horizonTracker.start()
+                        if (state.mode == CameraMode.PHOTOGRAPHER) horizonTracker.start()
                     }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
@@ -203,13 +206,27 @@ fun CameraScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         if (hasCameraPermission && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             viewModel.startAiPipeline()
-            horizonTracker.start()
+            if (state.mode == CameraMode.PHOTOGRAPHER) horizonTracker.start()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             horizonTracker.stop()
             viewModel.cameraManager.release()
             viewModel.stopAiPipeline()
+        }
+    }
+
+    // Run gravity/horizon sensor only while Photographer mode is active.
+    DisposableEffect(state.mode, hasCameraPermission) {
+        if (hasCameraPermission && state.mode == CameraMode.PHOTOGRAPHER) {
+            horizonTracker.start()
+        } else {
+            horizonTracker.stop()
+        }
+        onDispose {
+            if (state.mode != CameraMode.PHOTOGRAPHER) {
+                horizonTracker.stop()
+            }
         }
     }
 
@@ -316,7 +333,10 @@ fun CameraScreen(
 
         // 5. Photographer Assistant HUD — isolated leaf collects liveState
         if (state.mode == CameraMode.PHOTOGRAPHER) {
-            PhotographerOverlayLayer(viewModel = viewModel)
+            PhotographerOverlayLayer(
+                viewModel = viewModel,
+                isFrontCamera = state.useFrontCamera
+            )
         }
 
         // 6. Experimental Group Mode Bounding Boxes — isolated leaf collects liveState
@@ -450,32 +470,51 @@ fun CameraScreen(
         // 8. Center Countdown / Self-Photography Readiness Ring
         val countdown = state.activeCountdown
         if (countdown != null) {
+            val total = state.countdownTotalSeconds.coerceAtLeast(countdown).coerceAtLeast(1)
+            val progress = countdown.toFloat() / total.toFloat()
+            val ringColor = if (countdown <= 2) AlignmentReady else MaterialTheme.colorScheme.primary
             Box(
                 modifier = Modifier.align(Alignment.Center),
                 contentAlignment = Alignment.Center
             ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier.size(188.dp)
+                ) {}
                 ReadinessRing(
-                    progress = 1f,
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 8.dp,
-                    modifier = Modifier.size(164.dp)
+                    progress = progress,
+                    color = ringColor,
+                    strokeWidth = 10.dp,
+                    modifier = Modifier.size(184.dp)
                 )
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = "$countdown",
-                        fontSize = 64.sp,
+                        fontSize = 72.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
-                        text = "Tap to cancel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f),
+                        text = if (countdown <= 2) "Hold steady" else "Get ready",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ringColor
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { viewModel.cancelAutoOrTimer() }
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
+                            .padding(horizontal = 16.dp)
+                            .testTag("camera_countdown_cancel")
+                    ) {
+                        Text(
+                            text = "Tap to cancel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
                 }
             }
         } else {
@@ -795,9 +834,18 @@ private fun LiveSkeletonOverlayLayer(
 }
 
 @Composable
-private fun PhotographerOverlayLayer(viewModel: CameraViewModel) {
+private fun PhotographerOverlayLayer(
+    viewModel: CameraViewModel,
+    isFrontCamera: Boolean
+) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    PhotographerOverlay(metrics = live.composition)
+    PhotographerOverlay(
+        metrics = live.composition,
+        showSubjectBox = live.hasValidPerson && live.composition.hasSubject && live.liveImageWidth > 0,
+        imageWidth = live.liveImageWidth,
+        imageHeight = live.liveImageHeight,
+        isFrontCamera = isFrontCamera
+    )
 }
 
 @Composable
@@ -807,13 +855,21 @@ private fun GroupBoxesOverlayLayer(
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
     val boxes = live.multiPerson.boxes
-    if (!live.hasValidPerson || boxes.isEmpty()) return
+    if (!live.hasValidPerson || boxes.isEmpty() || live.liveImageWidth <= 0) return
+    val imgW = live.liveImageWidth
+    val imgH = live.liveImageHeight
     Canvas(modifier = Modifier.fillMaxSize()) {
         boxes.forEach { box ->
-            val left = if (isFrontCamera) (1f - box.right) * size.width else box.left * size.width
-            val right = if (isFrontCamera) (1f - box.left) * size.width else box.right * size.width
-            val top = box.top * size.height
-            val bottom = box.bottom * size.height
+            val p1 = CoordMapper.mapLandmarkToView(
+                PoseLandmark(box.left, box.top), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+            )
+            val p2 = CoordMapper.mapLandmarkToView(
+                PoseLandmark(box.right, box.bottom), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+            )
+            val left = minOf(p1.x, p2.x)
+            val right = maxOf(p1.x, p2.x)
+            val top = minOf(p1.y, p2.y)
+            val bottom = maxOf(p1.y, p2.y)
             val edgeWarn = box.left < 0.03f || box.right > 0.97f || box.top < 0.03f || box.bottom > 0.97f
             drawRect(
                 color = if (edgeWarn) AlignmentAlmost else AlignmentReady,
@@ -996,35 +1052,74 @@ private fun ShutterButtonWithLiveBorder(
 }
 
 @Composable
-private fun PhotographerOverlay(metrics: com.example.domain.model.CompositionMetrics) {
+private fun PhotographerOverlay(
+    metrics: com.example.domain.model.CompositionMetrics,
+    showSubjectBox: Boolean,
+    imageWidth: Int,
+    imageHeight: Int,
+    isFrontCamera: Boolean
+) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
         val barHalf = size.width * 0.16f
         val levelColor = if (metrics.isHorizonLevel) AlignmentReady else AlignmentAlmost
 
-        // Static horizontal reference ticks
-        drawLine(Color.White.copy(alpha = 0.5f), Offset(cx - barHalf - 28f, cy), Offset(cx - barHalf - 6f, cy), 3f)
-        drawLine(Color.White.copy(alpha = 0.5f), Offset(cx + barHalf + 6f, cy), Offset(cx + barHalf + 28f, cy), 3f)
+        // Static horizontal reference ticks and center bubble dot when level
+        drawLine(Color.White.copy(alpha = 0.55f), Offset(cx - barHalf - 28f, cy), Offset(cx - barHalf - 6f, cy), 3f)
+        drawLine(Color.White.copy(alpha = 0.55f), Offset(cx + barHalf + 6f, cy), Offset(cx + barHalf + 28f, cy), 3f)
+        if (metrics.isHorizonLevel) {
+            drawCircle(levelColor, radius = 6f, center = Offset(cx, cy))
+        }
 
         // Tilting horizon line driven by real device gravity/accelerometer sensor
         rotate(degrees = -metrics.horizonRollDeg, pivot = Offset(cx, cy)) {
             drawLine(levelColor, Offset(cx - barHalf, cy), Offset(cx + barHalf, cy), 5f)
         }
 
-        // Detected subject framing box
-        if (metrics.hasSubject) {
-            val warn = metrics.feetCutOff || metrics.headCutOff
-            val boxColor = if (warn) AlignmentAlmost else AlignmentReady.copy(alpha = 0.8f)
-            drawRect(
-                color = boxColor,
-                topLeft = Offset(metrics.subjectLeft * size.width, metrics.subjectTop * size.height),
-                size = Size(
-                    ((metrics.subjectRight - metrics.subjectLeft) * size.width).coerceAtLeast(16f),
-                    ((metrics.subjectBottom - metrics.subjectTop) * size.height).coerceAtLeast(16f)
-                ),
-                style = Stroke(width = 3f)
+        // Detected subject framing box mapped through CoordMapper for exact preview parity
+        if (showSubjectBox) {
+            val p1 = CoordMapper.mapLandmarkToView(
+                PoseLandmark(metrics.subjectLeft, metrics.subjectTop),
+                imageWidth, imageHeight, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
             )
+            val p2 = CoordMapper.mapLandmarkToView(
+                PoseLandmark(metrics.subjectRight, metrics.subjectBottom),
+                imageWidth, imageHeight, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+            )
+            val left = minOf(p1.x, p2.x).coerceIn(0f, size.width)
+            val right = maxOf(p1.x, p2.x).coerceIn(0f, size.width)
+            val top = minOf(p1.y, p2.y).coerceIn(0f, size.height)
+            val bottom = maxOf(p1.y, p2.y).coerceIn(0f, size.height)
+            val width = (right - left).coerceAtLeast(16f)
+            val height = (bottom - top).coerceAtLeast(16f)
+            val warn = metrics.feetCutOff || metrics.headCutOff
+            val boxColor = if (warn) AlignmentAlmost else AlignmentReady.copy(alpha = 0.85f)
+            drawRect(
+                color = boxColor.copy(alpha = 0.45f),
+                topLeft = Offset(left, top),
+                size = Size(width, height),
+                style = Stroke(width = 2.5f)
+            )
+            // Crisp corner brackets
+            val corner = minOf(28f, width * 0.25f, height * 0.15f)
+            val stroke = 5f
+            drawLine(boxColor, Offset(left, top), Offset(left + corner, top), stroke)
+            drawLine(boxColor, Offset(left, top), Offset(left, top + corner), stroke)
+            drawLine(boxColor, Offset(right - corner, top), Offset(right, top), stroke)
+            drawLine(boxColor, Offset(right, top), Offset(right, top + corner), stroke)
+            drawLine(boxColor, Offset(left, bottom), Offset(left + corner, bottom), stroke)
+            drawLine(boxColor, Offset(left, bottom - corner), Offset(left, bottom), stroke)
+            drawLine(boxColor, Offset(right - corner, bottom), Offset(right, bottom), stroke)
+            drawLine(boxColor, Offset(right, bottom - corner), Offset(right, bottom), stroke)
+
+            // Edge warning accents for head or feet cut-off
+            if (metrics.headCutOff) {
+                drawLine(AlignmentWarning, Offset(left, 6f), Offset(right, 6f), 8f)
+            }
+            if (metrics.feetCutOff) {
+                drawLine(AlignmentWarning, Offset(left, size.height - 6f), Offset(right, size.height - 6f), 8f)
+            }
         }
     }
 }

@@ -16,7 +16,8 @@ object CompositionAnalyzer {
         landmarks: List<PoseLandmark>?,
         meanLuminance: Float,
         horizonRollDeg: Float,
-        minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE
+        minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
+        isFrontCamera: Boolean = false
     ): CompositionMetrics {
         val brightnessStatus = when {
             meanLuminance < 48f -> "Very Dark"
@@ -58,18 +59,26 @@ object CompositionAnalyzer {
             )
         }
 
-        val left = visible.minOf { it.x }.coerceIn(0f, 1f)
-        val right = visible.maxOf { it.x }.coerceIn(0f, 1f)
+        val rawLeft = visible.minOf { it.x }.coerceIn(0f, 1f)
+        val rawRight = visible.maxOf { it.x }.coerceIn(0f, 1f)
         val top = visible.minOf { it.y }.coerceIn(0f, 1f)
         val bottom = visible.maxOf { it.y }.coerceIn(0f, 1f)
 
-        val headY = (landmarks[LandmarkIndices.NOSE].y - 0.06f).coerceAtLeast(0f)
-        val headroom = headY
-        val centerX = (left + right) * 0.5f
+        // Display-space horizontal edges match what the user sees on the viewfinder.
+        val displayLeft = if (isFrontCamera) 1f - rawRight else rawLeft
+        val displayRight = if (isFrontCamera) 1f - rawLeft else rawRight
+
+        val nose = landmarks[LandmarkIndices.NOSE]
+        val noseVisible = HumanPresenceValidator.effectiveConfidence(nose) >= minVisibility
+        val headroom = if (noseVisible) {
+            (nose.y - 0.06f).coerceAtLeast(0f)
+        } else {
+            top
+        }
+        val centerX = (displayLeft + displayRight) * 0.5f
         val horizontalOffset = centerX - 0.5f
 
-        val headCutOff = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.NOSE]) >= minVisibility &&
-            landmarks[LandmarkIndices.NOSE].y < 0.055f
+        val headCutOff = noseVisible && nose.y < 0.055f
 
         val lAnkleConf = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.LEFT_ANKLE])
         val rAnkleConf = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.RIGHT_ANKLE])
@@ -86,12 +95,16 @@ object CompositionAnalyzer {
             !isLevel -> levelTip(horizonRollDeg)
             headCutOff -> "Tilt slightly up — leave a little headroom."
             feetCutOff -> "Avoid cutting off the feet — step back slightly."
-            headroom > 0.28f -> "Reduce excessive headroom above the subject."
+            noseVisible && headroom > 0.28f -> "Reduce excessive headroom above the subject."
             subjectHeight < 0.36f -> "Move closer to fill more of the frame."
-            left < 0.05f -> "Move the camera slightly left."
-            right > 0.95f -> "Move the camera slightly right."
-            abs(horizontalOffset) > 0.22f ->
-                if (horizontalOffset > 0f) "Pan slightly right to balance framing." else "Pan slightly left to balance framing."
+            displayLeft < 0.05f -> if (isFrontCamera) "Shift slightly right to stay in frame." else "Move the camera slightly left."
+            displayRight > 0.95f -> if (isFrontCamera) "Shift slightly left to stay in frame." else "Move the camera slightly right."
+            abs(horizontalOffset) > 0.22f -> when {
+                isFrontCamera && horizontalOffset > 0f -> "Step slightly left to balance framing."
+                isFrontCamera -> "Step slightly right to balance framing."
+                horizontalOffset > 0f -> "Pan slightly right to balance framing."
+                else -> "Pan slightly left to balance framing."
+            }
             meanLuminance < 62f -> "Low light detected — face your subject toward light."
             meanLuminance > 215f -> "Scene is very bright — tap to lower exposure."
             else -> "Composition looks balanced — ready to shoot."
@@ -99,9 +112,9 @@ object CompositionAnalyzer {
 
         return CompositionMetrics(
             hasSubject = true,
-            subjectLeft = left,
+            subjectLeft = rawLeft,
             subjectTop = top,
-            subjectRight = right,
+            subjectRight = rawRight,
             subjectBottom = bottom,
             headroomRatio = headroom,
             feetCutOff = feetCutOff,

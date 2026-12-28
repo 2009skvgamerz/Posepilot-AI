@@ -9,6 +9,7 @@ import android.hardware.display.DisplayManager
 import android.view.Display
 import android.view.Surface
 import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -16,11 +17,20 @@ import kotlin.math.roundToInt
  * Uses DisplayManager to safely handle display rotation across API 24-37+.
  */
 object HorizonMath {
+    const val FLAT_XY_THRESHOLD = 1.5f
+
+    /**
+     * Returns true when the phone is lying nearly flat (face up or down), where
+     * in-plane roll angle becomes numerically unstable from sensor noise.
+     */
+    fun isFlat(gx: Float, gy: Float): Boolean = hypot(gx, gy) < FLAT_XY_THRESHOLD
+
     /**
      * Computes horizon roll angle in degrees from gravity vector (gx, gy) and display rotation.
-     * Returns 0° when the phone horizon is level.
+     * Returns 0° when the phone horizon is level or lying flat.
      */
     fun computeRollDegrees(gx: Float, gy: Float, displayRotation: Int): Float {
+        if (isFlat(gx, gy)) return 0f
         val rawRad = atan2(gx.toDouble(), gy.toDouble())
         val rawDeg = Math.toDegrees(rawRad).toFloat()
         val adjusted = when (displayRotation) {
@@ -67,9 +77,17 @@ class HorizonTracker(
 
     override fun onSensorChanged(event: SensorEvent?) {
         val e = event ?: return
+        val gx = e.values[0]
+        val gy = e.values[1]
+        if (HorizonMath.isFlat(gx, gy)) {
+            smoothedRoll = 0f
+            onRollChanged(0f)
+            return
+        }
         val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-        val roll = HorizonMath.computeRollDegrees(e.values[0], e.values[1], rotation)
-        smoothedRoll += 0.22f * (roll - smoothedRoll)
+        val roll = HorizonMath.computeRollDegrees(gx, gy, rotation)
+        val delta = HorizonMath.normalizeRoll(roll - smoothedRoll)
+        smoothedRoll = HorizonMath.normalizeRoll(smoothedRoll + 0.22f * delta)
         onRollChanged((smoothedRoll * 10f).roundToInt() / 10f)
     }
 

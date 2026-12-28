@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.OverlayStyle
 import com.example.domain.model.PoseCategory
@@ -85,9 +86,10 @@ fun CustomPoseImportDialog(
         }
 
         is ImportPoseState.Preview -> {
-            var name by remember { mutableStateOf(state.suggestedName) }
-            var framing by remember { mutableStateOf(PoseFraming.FULL_BODY) }
-            var category by remember { mutableStateOf(PoseCategory.CREATIVE) }
+            var name by remember(state.landmarks) { mutableStateOf(state.suggestedName) }
+            var framing by remember(state.landmarks, state.suggestedFraming) { mutableStateOf(state.suggestedFraming) }
+            var category by remember(state.landmarks) { mutableStateOf(PoseCategory.CREATIVE) }
+            var previewStyle by remember(state.landmarks) { mutableStateOf(OverlayStyle.SKELETON) }
             val importCategories = remember {
                 listOf(
                     PoseCategory.CREATIVE,
@@ -103,7 +105,7 @@ fun CustomPoseImportDialog(
                 onDismissRequest = onDismiss,
                 title = { Text("Save Custom Pose Guide") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.background,
@@ -113,25 +115,41 @@ fun CustomPoseImportDialog(
                         ) {
                             PoseFigureCanvas(
                                 landmarks = state.landmarks,
-                                style = OverlayStyle.SKELETON,
+                                style = previewStyle,
                                 color = MaterialTheme.colorScheme.primary,
                                 secondaryColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(10.dp)
                             )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            OverlayStyle.entries.forEach { st ->
+                                FilterChip(
+                                    selected = previewStyle == st,
+                                    onClick = { previewStyle = st },
+                                    label = { Text(st.label) },
+                                    modifier = Modifier.testTag("import_preview_style_${st.name.lowercase()}")
+                                )
+                            }
                         }
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it },
                             label = { Text("Pose Name") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_pose_name_input")
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PoseFraming.entries.forEach { fr ->
                                 FilterChip(
                                     selected = framing == fr,
                                     onClick = { framing = fr },
-                                    label = { Text(fr.label) }
+                                    label = { Text(fr.label) },
+                                    modifier = Modifier.testTag("import_framing_${fr.name.lowercase()}")
                                 )
                             }
                         }
@@ -160,7 +178,8 @@ fun CustomPoseImportDialog(
                 },
                 confirmButton = {
                     Button(
-                        onClick = { onSave(name, category, framing, state.landmarks) }
+                        onClick = { onSave(name, category, framing, state.landmarks) },
+                        modifier = Modifier.testTag("import_save_pose_button")
                     ) {
                         Text("Save Pose")
                     }

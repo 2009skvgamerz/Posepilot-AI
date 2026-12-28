@@ -105,5 +105,26 @@ object PoseValidator {
         return issues
     }
 
+    /**
+     * Infers whether an imported pose represents a full-body or upper-body shot
+     * based on knee and ankle landmark confidence.
+     */
+    fun inferFraming(
+        landmarks: List<PoseLandmark>,
+        minConfidence: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE
+    ): PoseFraming {
+        if (landmarks.size < 33) return PoseFraming.UPPER_BODY
+        val legIndices = intArrayOf(
+            LandmarkIndices.LEFT_KNEE,
+            LandmarkIndices.RIGHT_KNEE,
+            LandmarkIndices.LEFT_ANKLE,
+            LandmarkIndices.RIGHT_ANKLE
+        )
+        val visibleLegs = legIndices.count { idx ->
+            HumanPresenceValidator.effectiveConfidence(landmarks[idx]) >= minConfidence
+        }
+        return if (visibleLegs >= 3) PoseFraming.FULL_BODY else PoseFraming.UPPER_BODY
+    }
+
     private fun dist(a: PoseLandmark, b: PoseLandmark): Float = hypot(a.x - b.x, a.y - b.y)
 }
