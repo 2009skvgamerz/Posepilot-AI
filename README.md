@@ -1,5 +1,7 @@
+<a id="s0"></a>
+
 <p align="center">
-  <img src="docs/banner.svg" alt="PosePilot: Pose better. Capture better." width="100%">
+  <img src="docs/slide-00-cover.svg" alt="PosePilot. Pose better, capture better. A free, offline pose coach for Android." width="100%">
 </p>
 
 <p align="center">
@@ -10,157 +12,323 @@
   <img src="https://img.shields.io/badge/version-1.0.0%20pre--release-orange" alt="Version 1.0.0 pre-release">
 </p>
 
-<p align="center">
-  <b>A free, offline pose and photography coach for Android.</b><br>
-  Pick a pose, follow the live guide, and take the shot. No account, ads or API key.
-</p>
+<a id="agenda"></a>
 
 <p align="center">
-  <a href="#features">Features</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="#privacy">Privacy</a> ·
-  <a href="#known-limitations">Limitations</a>
+  <a href="#s1">How to use it</a> 路
+  <a href="#s2">Features</a> 路
+  <a href="#s3">First launch</a> 路
+  <a href="#s4">Inside the app</a> 路
+  <a href="#s5">Pose library</a> 路
+  <a href="#s6">Pipeline</a><br>
+  <a href="#s7">Detection checks</a> 路
+  <a href="#s8">Scoring</a> 路
+  <a href="#s9">Camera modes</a> 路
+  <a href="#s10">Performance</a> 路
+  <a href="#s11">Privacy</a> 路
+  <a href="#s12">Get started</a> 路
+  <a href="#appendix">Developer appendix</a>
 </p>
 
 ---
 
-## Features
+<a id="s1"></a>
 
-| Area | What you get |
+<p align="center">
+  <img src="docs/slide-01-how.svg" alt="Three steps: pick a pose, match it with live coaching, then capture." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+1. Open **Poses**, choose a guide and tap **Try This Pose**.
+2. Line yourself up and follow the one cue on screen.
+3. Tap the shutter, set a timer, or turn on **Auto** and hold still.
+
+</details>
+
+<p align="center">
+  <a href="#s0">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s2">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s2"></a>
+
+<p align="center">
+  <img src="docs/slide-02-features.svg" alt="Features: live coaching, 36 poses, custom poses, hands-free capture, photographer assist, group framing, voice guidance and a private gallery." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+| Area | Detail |
 |---|---|
-| **Live coaching** | 33-point pose tracking, an alignment score, and one correction at a time |
-| **Pose library** | 36 starter poses in 18 categories, with search, filters, favourites and recents |
-| **Tutorials** | Step-by-step guidance for each pose |
-| **Custom poses** | Turn a reference photo into a guide using the Android Photo Picker |
-| **Guide overlay** | Skeleton, silhouette or joint points; drag, resize, mirror and fade |
-| **Hands-free capture** | Auto-capture when you hold a matching pose, or a timer of up to 30 s |
-| **Voice guidance** | Android text-to-speech in English (US, UK, India) |
-| **Gallery** | Private storage, 3-shot burst, export and share |
-| **Appearance** | Dark, light or system theme with three accent colours |
+| Guide overlay | Skeleton, silhouette or joint points; drag, resize, mirror and fade |
+| Auto-capture | Threshold 65鈥�95% (default 82), hold 0.8鈥�4.0 s (default 1.6) |
+| Timer | 3, 5, 10 s or custom up to 30 s |
+| Custom import | Applies EXIF rotation, checks for a person and detects full or upper-body framing |
+| Best shot | 3-shot burst ranked from the saved JPEGs: sharpness, exposure and framing |
+| Appearance | Dark, light or system theme with three accent colours |
 
-### Camera modes
+</details>
 
-| Mode | Purpose |
+<p align="center">
+  <a href="#s1">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s3">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s3"></a>
+
+<p align="center">
+  <img src="docs/slide-03-welcome.png" alt="Onboarding screens: discover poses, get live guidance, capture better photos." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+A three-screen introduction covers pose discovery, live guidance and capture. It can be skipped.
+
+</details>
+
+<p align="center">
+  <a href="#s2">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s4">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s4"></a>
+
+<p align="center">
+  <img src="docs/slide-04-app.png" alt="App screens: home, smart recommendations and pose categories." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+Home brings together the camera, favourites, recents, custom poses, the gallery and recommendations for your setting. The library adds search and filters.
+
+</details>
+
+<p align="center">
+  <a href="#s3">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s5">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s5"></a>
+
+<p align="center">
+  <img src="docs/slide-05-library.svg" alt="The pose library: 36 starter poses, two in each of 18 categories." width="100%">
+</p>
+
+<details>
+<summary><b>All 36 poses</b></summary>
+
+| Category | Poses |
 |---|---|
-| **Pose Coach** | Match a reference pose with live feedback |
-| **Photographer** | Preview-aligned framing box, headroom/feet edge warnings, flat-safe horizon level and brightness |
-| **Self Timer** | Auto-enabled 5 s default timer, high-contrast countdown ring and audible ticks |
-| **Group (Experimental)** | Choose 2–4 people, preview-aligned boxes and edge warnings; does not score poses |
+| Casual | Relaxed Pocket Stand, Easy Cross-Arm Chill |
+| Cinematic | Over-the-Shoulder Glance, Horizon Look-Away |
+| Street | Jacket Collar Adjust, Crosswalk Confident Stance |
+| Fashion | Editorial Hip Pop, High-Fashion Double Frame |
+| Portrait | Soft Hand-Near-Chin, Classic Three-Quarter |
+| Sitting | Cafe Forward Lean, Bench Side-Crossed Sit |
+| Standing | Triangle Arm Stand, Crossed-Ankle Poise |
+| Walking | Natural Mid-Stride, Walk & Look Back |
+| Travel | Open Arms Vista, Scenic Explorer |
+| Nature | Sunbeam Reach, Quiet Trail Pause |
+| Beach | Shoreline Breeze Stand, Coastal Carefree Step |
+| Traditional Indian | Graceful Namaste, Festive Drape Hold |
+| Couple | Close Shoulder Lean, Hand-in-Hand Lead |
+| Group | Staggered Friends Triangle, Celebration Huddle |
+| Selfie | Elevated Classic Selfie, Playful Peace Sign |
+| Professional | Executive Headshot, Confident Founder Pose |
+| Creative | Hand Frame Portrait, Dynamic Diagonal Reach |
+| Night | Neon Side Profile, Evening City Stillness |
 
-## Install
+</details>
+
+<p align="center">
+  <a href="#s4">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s6">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s6"></a>
+
+<p align="center">
+  <img src="docs/slide-06-pipeline.svg" alt="Pipeline: CameraX frame, frame gate, rotate and downscale, MediaPipe, human check, temporal confirmation, mode routing and coaching." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+- Analysis frames are capped at 480 px, with only one inference in flight.
+- The bundled Pose Landmarker Lite model (5.8 MB) is SHA-256 checked before use.
+- Live confidence thresholds: detection 0.70, presence 0.70, tracking 0.65.
+
+</details>
+
+<p align="center">
+  <a href="#s5">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s7">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s7"></a>
+
+<p align="center">
+  <img src="docs/slide-07-validation.svg" alt="Human presence checks: landmark confidence of at least 0.55, both shoulders, plausible anatomy and 2 to 3 stable frames." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+- A landmark counts only if `min(visibility, presence) 鈮� 0.55`.
+- Mean confidence must reach 0.62, or 0.68 on the close-up head-and-shoulders path.
+- Three consecutive frames are needed (two at 7 FPS or lower). The skeleton clears as soon as tracking is lost.
+
+</details>
+
+<p align="center">
+  <a href="#s6">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s8">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s8"></a>
+
+<p align="center">
+  <img src="docs/slide-08-scoring.svg" alt="Pose score: joint angles 58 percent, relative positions 28 percent, body orientation 14 percent. Capture is ready at 82 by default." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+- Detected landmarks are converted to square pixel units first, so the frame's aspect ratio does not skew angles.
+- The score is smoothed over time, and a mirrored match is accepted where the pose allows it.
+- **Ready to capture** also needs every required landmark and enough light.
+
+</details>
+
+<p align="center">
+  <a href="#s7">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s9">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s9"></a>
+
+<p align="center">
+  <img src="docs/slide-09-modes.svg" alt="Camera modes: Pose Coach, Photographer, Self Timer and experimental Group mode." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+| Mode | What it does |
+|---|---|
+| Pose Coach | Live score and feedback against a reference pose |
+| Photographer | Preview-aligned framing box, head and feet warnings, brightness, and a horizon level that handles a flat phone |
+| Self Timer | 5 s timer by default, countdown ring and ticks |
+| Group (experimental) | Choose 2鈥�4 people; shows boxes and edge warnings, without pose scoring |
+
+</details>
+
+<p align="center">
+  <a href="#s8">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s10">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s10"></a>
+
+<p align="center">
+  <img src="docs/slide-10-performance.svg" alt="Frame-rate caps: Performance 24, 10, 6. Balanced 14, 10, 6. Battery Saver 7, 7, 6 for normal, warm and hot." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+| Setting | Normal | Warm | Hot |
+|---|---:|---:|---:|
+| Performance | 24 | 10 | 6 |
+| Balanced (default) | 14 | 10 | 6 |
+| Battery Saver | 7 | 7 | 6 |
+
+These are upper limits, not guarantees. Thermal throttling needs Android 10 or newer. Inference uses the CPU for driver stability.
+
+</details>
+
+<p align="center">
+  <a href="#s9">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s11">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s11"></a>
+
+<p align="center">
+  <img src="docs/slide-11-privacy.svg" alt="Privacy: on-device AI, no account or uploads, minimal permissions, and in-app photos excluded from cloud backup." width="100%">
+</p>
+
+<details>
+<summary><b>Speaker notes</b></summary>
+
+- The manifest requests camera access, plus storage write access on Android 7鈥�9 only, for gallery export.
+- Photos stay in app-private storage until you export or share them.
+- The `photos/` folder is excluded from automatic cloud backup. Settings and the database are still backed up.
+
+</details>
+
+<p align="center">
+  <a href="#s10">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s12">Next 鈻�</a>
+</p>
+
+---
+
+<a id="s12"></a>
+
+<p align="center">
+  <img src="docs/slide-12-outro.svg" alt="Pose better. Capture better. Get PosePilot from Releases." width="100%">
+</p>
+
+<p align="center">
+  <a href="#s11">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s0">Start again 鈫�</a>
+</p>
+
+---
+
+<a id="appendix"></a>
+
+## Developer appendix
+
+### Install
 
 1. Download `app-debug.apk` from [**Releases**](https://github.com/2009skvgamerz/Posepilot-AI/releases).
 2. Open it on an Android 7.0 or newer phone and allow installation from that source.
 3. Launch PosePilot and grant camera access.
 
 > [!IMPORTANT]
-> Current builds are debug-signed pre-releases. If an update refuses to install, export your photos **before** uninstalling: uninstalling deletes the in-app gallery.
+> Builds are debug-signed pre-releases. If an update refuses to install, export your photos **before** uninstalling, because uninstalling deletes the in-app gallery.
 
-## Quick start
+### Build from source
 
-1. Choose a pose from **Poses**, then tap **Try This Pose**.
-2. Line yourself up with the guide and follow the on-screen cue.
-3. Tap the shutter, or turn on **Auto** and hold still.
-
-## How it works
-
-```mermaid
-flowchart TD
-    A["CameraX frame"] --> B{"FrameGate<br/>FPS, heat, one in flight"}
-    B -- skip --> X["Drop frame"]
-    B -- accept --> C["Rotate and downscale<br/>to 480 px max"]
-    C --> D["MediaPipe<br/>Pose Landmarker Lite"]
-    D --> E["HumanPresenceValidator"]
-    E --> F["HumanPresenceTracker<br/>2 or 3 frame confirmation"]
-    F --> G{"Camera mode"}
-    G --> H["PoseMatcher, CoachEngine,<br/>AutoCaptureController"]
-    G --> I["CompositionAnalyzer"]
-    G --> J["Group framing"]
-```
-
-### Human-presence validation
-
-Raw detections are filtered before anything is drawn or scored, to reject false positives on bedding, books and furniture.
-
-- A landmark counts only if `min(visibility, presence) ≥ 0.55`.
-- Both shoulders are required, followed by size, proportion and limb-length checks.
-- Close-up head-and-shoulders shots use a separate, stricter path (mean confidence `≥ 0.68`).
-- A person must appear in 3 consecutive frames (2 at 7 FPS or lower). Tracking clears as soon as they are lost.
-
-### Pose scoring
-
-| Signal | Weight | Measures |
-|---|---:|---|
-| Joint angles | 58% | Elbows and shoulders, plus hips and knees for full-body poses |
-| Relative positions | 28% | Key points after centring on the hips and scaling by torso length |
-| Body orientation | 14% | Spine tilt and shoulder-to-torso ratio |
-
-The score is smoothed over time, landmarks are normalized for frame aspect ratio before scoring, and a mirrored match is accepted where the pose allows it. Auto-capture needs a score at or above your threshold (65–95%, default 82%), no missing landmarks and enough light, held for 0.8–4.0 s (default 1.6 s).
-
-### Performance
-
-| Setting | Normal | Warm device | Hot device |
-|---|---:|---:|---:|
-| Performance | 24 FPS | 10 FPS | 6 FPS |
-| Balanced (default) | 14 FPS | 10 FPS | 6 FPS |
-| Battery Saver | 7 FPS | 7 FPS | 6 FPS |
-
-These are upper limits on analysis rate, not guarantees. Thermal throttling needs Android 10 or newer. Inference runs on the CPU for driver stability.
-
-## Project structure
-
-```text
-app/src/main/java/com/example/
-├── ai/          Detector engine, model verification, voice coach
-├── camera/      CameraX preview, capture and analysis
-├── core/        App configuration and manual dependency container
-├── data/        Room, DataStore, repositories and starter poses
-├── domain/
-│   ├── coaching/        Instructions and auto-capture
-│   ├── gallery/         Best-shot scoring
-│   ├── matching/        Validation, matching and coordinate mapping
-│   ├── model/           Shared models
-│   ├── photography/     Composition and horizon
-│   └── recommendation/  Pose suggestions
-└── ui/          Compose screens, components, theme and ViewModels
-```
-
-## Tech stack
-
-| Layer | Technology |
-|---|---|
-| Language and UI | Kotlin 2.4.21, Jetpack Compose, Material 3, Navigation Compose |
-| Camera | CameraX 1.5.0 |
-| On-device AI | MediaPipe Tasks Vision 0.10.35, Pose Landmarker Lite (5.8 MB, SHA-256 verified) |
-| Storage | Room 2.7.0, DataStore, Moshi |
-| Images | Coil 2.7.0 |
-| Build | Android Gradle Plugin 9.1.1, Gradle 9.3.1, compile/target SDK 37, min SDK 24 |
-
-## Build from source
-
-**You need** JDK 17 and Android SDK 37.
+You need JDK 17 and Android SDK 37.
 
 ```bash
 git clone https://github.com/2009skvgamerz/Posepilot-AI.git
 cd Posepilot-AI
-```
 
-Create a local debug key once. It is git-ignored and should never be committed.
-
-```bash
+# one-time local debug key (git-ignored, never commit it)
 keytool -genkeypair -keystore debug.keystore \
   -storepass android -keypass android -alias androiddebugkey \
   -keyalg RSA -keysize 2048 -validity 10000 \
   -dname "CN=Android Debug,O=Android,C=US"
-```
 
-Then build and test:
-
-```bash
-./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest    # JVM unit tests
+./gradlew :app:assembleDebug        # build the APK
+./gradlew :app:testDebugUnitTest    # run the tests
 ```
 
 No API key or `.env` file is required.
@@ -168,47 +336,67 @@ No API key or `.env` file is required.
 <details>
 <summary><b>Signing a release build</b></summary>
 
-Set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, with a key alias of `upload`, then run `./gradlew :app:assembleRelease`. Keep the keystore backed up and out of the repository.
+Set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, with a key alias of `upload`, then run `./gradlew :app:assembleRelease`. Keep the keystore backed up and outside the repository.
 
 </details>
 
-## Releases (CI)
+### Publish an APK
 
-The workflow in `.github/workflows/release-apk.yml` runs only when started manually.
+Open **Actions 鈫� Build and publish APK 鈫� Run workflow**. Leave `release_tag` empty for a downloadable artifact. With a tag, the workflow builds **the code at that tag** and attaches the APK to its release, so tag the commit you want to ship.
 
-1. Open **Actions → Build and publish APK → Run workflow**.
-2. Leave `release_tag` empty to get a workflow artifact, or enter an existing tag to build it and attach the APK to that release.
+### Project structure
 
-## Testing
+```text
+app/src/main/java/com/example/
+鈹溾攢鈹€ ai/          Detector engine, model verification, voice coach
+鈹溾攢鈹€ camera/      CameraX preview, capture and analysis
+鈹溾攢鈹€ core/        App configuration and dependency container
+鈹溾攢鈹€ data/        Room, DataStore, repositories, starter poses
+鈹溾攢鈹€ domain/
+鈹�   鈹溾攢鈹€ coaching/        Instructions and auto-capture
+鈹�   鈹溾攢鈹€ gallery/         Best-shot scoring
+鈹�   鈹溾攢鈹€ matching/        Validation, matching, coordinate mapping
+鈹�   鈹溾攢鈹€ model/           Shared models
+鈹�   鈹溾攢鈹€ photography/     Composition, horizon, group framing
+鈹�   鈹斺攢鈹€ recommendation/  Pose suggestions
+鈹斺攢鈹€ ui/          Compose screens, components, theme, ViewModels
+```
 
-The project has 53 JVM and Robolectric tests covering presence validation, pose matching, aspect-ratio normalization, EXIF transforms, horizon and composition math, group framing, best-shot burst ranking, frame gating, storage guards and camera helpers. Before a release, also check on a real device:
+### Tech stack
+
+| Layer | Technology |
+|---|---|
+| Language and UI | Kotlin 2.4.21, Jetpack Compose, Material 3, Navigation Compose |
+| Camera | CameraX 1.5.0 |
+| AI | MediaPipe Tasks Vision 0.10.35 |
+| Storage | Room 2.7.0, DataStore, Moshi |
+| Images | Coil 2.7.0 |
+| Build | Android Gradle Plugin 9.1.1, Gradle 9.3.1, compile/target SDK 37, min SDK 24 |
+
+### Testing
+
+The repository contains 53 unit and Robolectric tests. Before a release, also check on real phones:
 
 - [ ] Everything works in Airplane Mode
 - [ ] Blankets, books and furniture show "No person detected"
 - [ ] Close-up, waist-up, sideways and full-body shots are tracked
-- [ ] Front and rear captures are correct and contain no overlays
-- [ ] Horizon level (portrait, landscape, flat), custom pose import and 3-style preview behave correctly
-- [ ] Group mode (2–4 people) and 3-shot burst best-shot ranking work smoothly on budget hardware
-- [ ] Heat warnings and frame-rate reduction behave correctly
-- [ ] Export works on both old and new Android versions
+- [ ] Custom photo import keeps the right orientation
+- [ ] Front and rear framing boxes match the preview, and captures contain no overlays
+- [ ] Horizon level works in portrait, landscape and flat
+- [ ] Group mode and 3-shot burst run smoothly on budget hardware
+- [ ] Export works on Android 7鈥�9 and on newer versions
 
-## Privacy
+### Known limitations
 
-- The app manifest requests **Camera** access, plus legacy **Storage** write permission strictly on Android 7–9 (`maxSdkVersion="28"`) for exporting photos to the device gallery.
-- Pose detection and photo import run on the device. The app has no upload feature.
-- Photos stay in app-private storage until you export or share them.
-- The private `photos/` directory is excluded from automatic Android cloud backups (app settings and database remain backed up).
+- Couple and group poses score one person only.
+- Voice coaching is English only.
+- CI creates a new debug key on every run, so a new APK cannot install over an older one.
+- Several camera, import and export behaviours still need verification on physical devices (see the checklist above).
 
-## Known limitations
+### Contributing
 
-- **Couple and group poses:** experimental mode tracks framing and edge clipping for 2–4 people; only one person is pose-scored.
-- **Updates:** CI generates a new debug key on every run, so a new APK cannot install over an older one.
-- **Physical-device verification:** real photo-picker imports, horizon/flat-phone accuracy, front/rear framing boxes, 3-shot burst best-shot ranking, Android 7–9 export permission prompts, and close-up/thermal tracking still need testing on real phones.
+Issues and pull requests are welcome. Run the tests first, and do not attach photos of people to the repository.
 
-## Contributing
-
-Issues and pull requests are welcome. Please run the unit tests first, and do not attach photos of people to the repository.
-
-## License
+### License
 
 No license has been added yet, so all rights are reserved by the author.
