@@ -50,7 +50,9 @@ class PoseMatcher(
         forceMirror: Boolean = false,
         allowAutoMirror: Boolean = referencePose.isMirroredAllowed,
         lowLight: Boolean = false,
-        captureThresholdPercent: Int = 80
+        captureThresholdPercent: Int = 80,
+        imageWidth: Int = 0,
+        imageHeight: Int = 0
     ): PoseMatchResult {
         if (lastPoseId != referencePose.id) {
             smoothedScore = null
@@ -105,10 +107,11 @@ class PoseMatcher(
             referencePose.landmarks
         }
 
-        val primary = scoreAgainst(detectedRaw, refNormal, referencePose.framing, usedMirroring = forceMirror)
+        val isotropicDetected = CoordMapper.toIsotropic(detectedRaw, imageWidth, imageHeight)
+        val primary = scoreAgainst(isotropicDetected, refNormal, referencePose.framing, usedMirroring = forceMirror)
         val best = if (!forceMirror && allowAutoMirror) {
             val mirroredRef = CoordMapper.mirrorLandmarksAnatomically(referencePose.landmarks)
-            val alt = scoreAgainst(detectedRaw, mirroredRef, referencePose.framing, usedMirroring = true)
+            val alt = scoreAgainst(isotropicDetected, mirroredRef, referencePose.framing, usedMirroring = true)
             if (alt.rawScore > primary.rawScore + 0.04f) alt else primary
         } else {
             primary

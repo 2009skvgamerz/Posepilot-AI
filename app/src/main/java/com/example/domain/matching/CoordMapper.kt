@@ -138,4 +138,45 @@ object CoordMapper {
         }
         return result
     }
+
+    data class ExifTransform(val rotationDegrees: Float, val flipHorizontal: Boolean)
+
+    /**
+     * Converts normalized [0..1] image-space landmarks from a rectangular frame
+     * into isotropic square coordinates (1 unit X == 1 unit Y in real pixels).
+     * Fixes skewed joint angles, torso ratios, and imported pose overlay shapes.
+     */
+    fun toIsotropic(
+        landmarks: List<PoseLandmark>,
+        imageWidth: Int,
+        imageHeight: Int
+    ): List<PoseLandmark> {
+        if (landmarks.isEmpty() || imageWidth <= 0 || imageHeight <= 0 || imageWidth == imageHeight) {
+            return landmarks
+        }
+        val maxSide = max(imageWidth, imageHeight).toFloat()
+        val scaleX = imageWidth.toFloat() / maxSide
+        val scaleY = imageHeight.toFloat() / maxSide
+        return landmarks.map { lm ->
+            lm.copy(
+                x = 0.5f + (lm.x - 0.5f) * scaleX,
+                y = 0.5f + (lm.y - 0.5f) * scaleY
+            )
+        }
+    }
+
+    /**
+     * Maps an Android ExifInterface orientation constant into upright clockwise rotation
+     * and optional horizontal flip flags.
+     */
+    fun exifOrientationToTransform(exifOrientation: Int): ExifTransform = when (exifOrientation) {
+        2 -> ExifTransform(0f, true)      // ORIENTATION_FLIP_HORIZONTAL
+        3 -> ExifTransform(180f, false)   // ORIENTATION_ROTATE_180
+        4 -> ExifTransform(180f, true)    // ORIENTATION_FLIP_VERTICAL
+        5 -> ExifTransform(90f, true)     // ORIENTATION_TRANSPOSE
+        6 -> ExifTransform(90f, false)    // ORIENTATION_ROTATE_90
+        7 -> ExifTransform(270f, true)    // ORIENTATION_TRANSVERSE
+        8 -> ExifTransform(270f, false)   // ORIENTATION_ROTATE_270
+        else -> ExifTransform(0f, false)  // ORIENTATION_NORMAL / UNDEFINED
+    }
 }

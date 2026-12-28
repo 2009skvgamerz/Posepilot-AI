@@ -12,6 +12,8 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.example.core.AppConfig
+import com.example.domain.gallery.BestShotEvaluator
+import com.example.domain.model.BestShotMetrics
 import com.example.domain.model.CapturedPhoto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -172,6 +174,52 @@ class GalleryRepository(
             isBurstBest = isBurstBest,
             burstGroupId = burstGroupId
         )
+    }
+
+    /**
+     * Evaluates technical sharpness and exposure directly from a saved JPEG file
+     * (downsampled safely to ~192px max side to avoid memory spikes).
+     */
+    suspend fun evaluateSavedJpeg(file: File): BestShotMetrics? = withContext(Dispatchers.IO) {
+        if (!file.exists() || file.length() <= 0L) return@withContext null
+        runCatching {
+            val targetMax = 192
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW < 8 || srcH < 8) return@runCatching null
+
+            var sampleSize = 1
+            var longest = maxOf(srcW, srcH)
+            while (longest / 2 >= targetMax) {
+                sampleSize *= 2
+                longest /= 2
+            }
+
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+            }
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching null
+            try {
+                val w = bitmap.width
+                val h = bitmap.height
+                val pixels = IntArray(w * h)
+                bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+                val luma = ByteArray(pixels.size)
+                for (i in pixels.indices) {
+                    val p = pixels[i]
+                    val r = (p shr 16) and 0xFF
+                    val g = (p shr 8) and 0xFF
+                    val b = p and 0xFF
+                    luma[i] = ((r * 77 + g * 150 + b * 29) shr 8).coerceIn(0, 255).toByte()
+                }
+                BestShotEvaluator.evaluate(luma, w, h)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }.getOrNull()
     }
 
     suspend fun deletePhotos(ids: List<Long>) = withContext(Dispatchers.IO) {

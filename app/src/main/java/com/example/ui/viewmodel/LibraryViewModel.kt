@@ -3,10 +3,13 @@ package com.example.ui.viewmodel
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
+import com.example.domain.matching.CoordMapper
 import com.example.domain.matching.PoseValidator
 import com.example.domain.model.PoseCategory
 import com.example.domain.model.PoseDefinition
@@ -106,39 +109,88 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
     fun importReferencePhoto(context: Context, uri: Uri) {
         viewModelScope.launch {
             _importState.value = ImportPoseState.Processing
-            val bitmap = withContext(Dispatchers.IO) {
+            val uprightBitmap = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val raw = BitmapFactory.decodeStream(stream) ?: error("Unable to decode image.")
-                        val maxSide = 960
-                        if (raw.width > maxSide || raw.height > maxSide) {
-                            val ratio = maxSide.toFloat() / maxOf(raw.width, raw.height)
-                            Bitmap.createScaledBitmap(
-                                raw,
-                                (raw.width * ratio).toInt().coerceAtLeast(1),
-                                (raw.height * ratio).toInt().coerceAtLeast(1),
-                                true
-                            ).also { if (it !== raw) raw.recycle() }
-                        } else raw
+                    val resolver = context.contentResolver
+                    val maxSide = 960
+
+                    // 1. Read EXIF orientation without loading pixels into RAM.
+                    val exifOrientation = runCatching {
+                        resolver.openInputStream(uri)?.use { stream ->
+                            ExifInterface(stream).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION,
+                                ExifInterface.ORIENTATION_NORMAL
+                            )
+                        } ?: ExifInterface.ORIENTATION_NORMAL
+                    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+                    // 2. Decode bounds first to pick a safe power-of-two inSampleSize.
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, bounds)
                     } ?: error("Could not open selected photo.")
+                    val srcW = bounds.outWidth
+                    val srcH = bounds.outHeight
+                    if (srcW <= 0 || srcH <= 0) error("Unable to decode image.")
+
+                    var sampleSize = 1
+                    var longest = maxOf(srcW, srcH)
+                    while (longest / 2 >= maxSide) {
+                        sampleSize *= 2
+                        longest /= 2
+                    }
+
+                    // 3. Decode downsampled bitmap and apply exact upright EXIF transform.
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                    val decoded = resolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOpts)
+                    } ?: error("Unable to decode image.")
+
+                    val scaled = if (maxOf(decoded.width, decoded.height) > maxSide) {
+                        val ratio = maxSide.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                        Bitmap.createScaledBitmap(
+                            decoded,
+                            (decoded.width * ratio).toInt().coerceAtLeast(1),
+                            (decoded.height * ratio).toInt().coerceAtLeast(1),
+                            true
+                        ).also { if (it !== decoded) decoded.recycle() }
+                    } else {
+                        decoded
+                    }
+
+                    val exifTransform = CoordMapper.exifOrientationToTransform(exifOrientation)
+                    if (exifTransform.rotationDegrees != 0f || exifTransform.flipHorizontal) {
+                        val matrix = Matrix().apply {
+                            if (exifTransform.flipHorizontal) postScale(-1f, 1f)
+                            if (exifTransform.rotationDegrees != 0f) postRotate(exifTransform.rotationDegrees)
+                        }
+                        Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, true).also {
+                            if (it !== scaled) scaled.recycle()
+                        }
+                    } else {
+                        scaled
+                    }
                 }
             }.getOrElse { e ->
                 _importState.value = ImportPoseState.Error(e.message ?: "Failed to read selected photo.")
                 return@launch
             }
 
-            val result = container.poseDetectorEngine.detectStaticImage(bitmap)
-            bitmap.recycle()
+            val analyzedWidth = uprightBitmap.width
+            val analyzedHeight = uprightBitmap.height
+            val result = container.poseDetectorEngine.detectStaticImage(uprightBitmap)
+            uprightBitmap.recycle()
 
-            result.onSuccess { landmarks ->
-                val validation = PoseValidator.validateLandmarks(landmarks, PoseFraming.UPPER_BODY)
+            result.onSuccess { rawLandmarks ->
+                val isotropic = CoordMapper.toIsotropic(rawLandmarks, analyzedWidth, analyzedHeight)
+                val validation = PoseValidator.validateLandmarks(isotropic, PoseFraming.UPPER_BODY)
                 if (!validation.isValid) {
                     _importState.value = ImportPoseState.Error(
                         "Pose landmarks were incomplete (${validation.errors.firstOrNull() ?: "unclear subject"}). Try a clearer photo."
                     )
                 } else {
                     _importState.value = ImportPoseState.Preview(
-                        landmarks = landmarks,
+                        landmarks = isotropic,
                         suggestedName = "Custom Pose"
                     )
                 }

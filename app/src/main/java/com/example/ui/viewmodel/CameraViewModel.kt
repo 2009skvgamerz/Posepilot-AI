@@ -412,7 +412,9 @@ class CameraViewModel(
                 referencePose = ref,
                 forceMirror = state.overlayTransform.mirrored,
                 lowLight = lowLight,
-                captureThresholdPercent = currentPrefs.autoThresholdPercent
+                captureThresholdPercent = currentPrefs.autoThresholdPercent,
+                imageWidth = detection.imageWidth,
+                imageHeight = detection.imageHeight
             )
         } else {
             val realConfidence = LandmarkIndices.CORE_FULL
@@ -683,7 +685,8 @@ class CameraViewModel(
                 if (currentPrefs.captureSoundEnabled) {
                     container.voiceCoach.playShutterSound()
                 }
-                val metrics = cameraManager.latestFrameMetrics
+                val metrics = container.galleryRepository.evaluateSavedJpeg(file)
+                    ?: cameraManager.latestFrameMetrics
                     ?: BestShotEvaluator.evaluate(ByteArray(0), 0, 0)
                 val align = state.activePose
                     ?.takeIf { _liveState.value.hasValidPerson }

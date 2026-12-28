@@ -16,11 +16,11 @@
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> 路
-  <a href="#install">Install</a> 路
-  <a href="#how-it-works">How it works</a> 路
-  <a href="#build-from-source">Build</a> 路
-  <a href="#privacy">Privacy</a> 路
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#privacy">Privacy</a> ·
   <a href="#known-limitations">Limitations</a>
 </p>
 
@@ -84,9 +84,9 @@ flowchart TD
 
 Raw detections are filtered before anything is drawn or scored, to reject false positives on bedding, books and furniture.
 
-- A landmark counts only if `min(visibility, presence) 鈮� 0.55`.
+- A landmark counts only if `min(visibility, presence) ≥ 0.55`.
 - Both shoulders are required, followed by size, proportion and limb-length checks.
-- Close-up head-and-shoulders shots use a separate, stricter path (mean confidence `鈮� 0.68`).
+- Close-up head-and-shoulders shots use a separate, stricter path (mean confidence `≥ 0.68`).
 - A person must appear in 3 consecutive frames (2 at 7 FPS or lower). Tracking clears as soon as they are lost.
 
 ### Pose scoring
@@ -97,7 +97,7 @@ Raw detections are filtered before anything is drawn or scored, to reject false 
 | Relative positions | 28% | Key points after centring on the hips and scaling by torso length |
 | Body orientation | 14% | Spine tilt and shoulder-to-torso ratio |
 
-The score is smoothed over time, and a mirrored match is accepted where the pose allows it. Auto-capture needs a score at or above your threshold (65鈥�95%, default 82%), no missing landmarks and enough light, held for 0.8鈥�4.0 s (default 1.6 s).
+The score is smoothed over time, landmarks are normalized for frame aspect ratio before scoring, and a mirrored match is accepted where the pose allows it. Auto-capture needs a score at or above your threshold (65–95%, default 82%), no missing landmarks and enough light, held for 0.8–4.0 s (default 1.6 s).
 
 ### Performance
 
@@ -113,18 +113,18 @@ These are upper limits on analysis rate, not guarantees. Thermal throttling need
 
 ```text
 app/src/main/java/com/example/
-鈹溾攢鈹€ ai/          Detector engine, model verification, voice coach
-鈹溾攢鈹€ camera/      CameraX preview, capture and analysis
-鈹溾攢鈹€ core/        App configuration and manual dependency container
-鈹溾攢鈹€ data/        Room, DataStore, repositories and starter poses
-鈹溾攢鈹€ domain/
-鈹�   鈹溾攢鈹€ coaching/        Instructions and auto-capture
-鈹�   鈹溾攢鈹€ gallery/         Best-shot scoring
-鈹�   鈹溾攢鈹€ matching/        Validation, matching and coordinate mapping
-鈹�   鈹溾攢鈹€ model/           Shared models
-鈹�   鈹溾攢鈹€ photography/     Composition and horizon
-鈹�   鈹斺攢鈹€ recommendation/  Pose suggestions
-鈹斺攢鈹€ ui/          Compose screens, components, theme and ViewModels
+├── ai/          Detector engine, model verification, voice coach
+├── camera/      CameraX preview, capture and analysis
+├── core/        App configuration and manual dependency container
+├── data/        Room, DataStore, repositories and starter poses
+├── domain/
+│   ├── coaching/        Instructions and auto-capture
+│   ├── gallery/         Best-shot scoring
+│   ├── matching/        Validation, matching and coordinate mapping
+│   ├── model/           Shared models
+│   ├── photography/     Composition and horizon
+│   └── recommendation/  Pose suggestions
+└── ui/          Compose screens, components, theme and ViewModels
 ```
 
 ## Tech stack
@@ -176,12 +176,12 @@ Set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, with a key alias of `u
 
 The workflow in `.github/workflows/release-apk.yml` runs only when started manually.
 
-1. Open **Actions 鈫� Build and publish APK 鈫� Run workflow**.
+1. Open **Actions → Build and publish APK → Run workflow**.
 2. Leave `release_tag` empty to get a workflow artifact, or enter an existing tag to build it and attach the APK to that release.
 
 ## Testing
 
-The project has JVM tests covering presence validation, pose logic, frame gating, storage guards and camera helpers. Before a release, also check on a real device:
+The project has JVM tests covering presence validation, pose logic, aspect-ratio normalization, EXIF transforms, frame gating, storage guards and camera helpers. Before a release, also check on a real device:
 
 - [ ] Everything works in Airplane Mode
 - [ ] Blankets, books and furniture show "No person detected"
@@ -192,19 +192,16 @@ The project has JVM tests covering presence validation, pose logic, frame gating
 
 ## Privacy
 
-- The app manifest requests only the **Camera** permission.
+- The app manifest requests **Camera** access, plus legacy **Storage** write permission strictly on Android 7–9 (`maxSdkVersion="28"`) for exporting photos to the device gallery.
 - Pose detection and photo import run on the device. The app has no upload feature.
 - Photos stay in app-private storage until you export or share them.
-- Android system backup is currently enabled, so app data may be included in your device's cloud backup.
+- The private `photos/` directory is excluded from automatic Android cloud backups (app settings and database remain backed up).
 
 ## Known limitations
 
-- **Scoring accuracy:** landmarks are not yet corrected for image aspect ratio, which skews joint angles and imported guide shapes.
-- **Photo import:** EXIF rotation is not applied, so some photos may import sideways or fail.
-- **Export on Android 7鈥�9:** expected to fail because storage write permission is not requested.
 - **Couple and group poses:** only one person is scored.
-- **Best shot:** ranked by sharpness and exposure sampled from the live preview, not from the saved JPEGs.
 - **Updates:** CI generates a new debug key on every run, so a new APK cannot install over an older one.
+- **Physical-device verification:** EXIF photo import, Android 7–9 export permission prompts, saved-JPEG best-shot scoring, aspect-corrected pose matching, and close-up/thermal tracking still need testing on real phones.
 
 ## Contributing
 

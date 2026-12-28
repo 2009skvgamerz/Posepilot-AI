@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -85,6 +87,17 @@ fun CustomPoseImportDialog(
         is ImportPoseState.Preview -> {
             var name by remember { mutableStateOf(state.suggestedName) }
             var framing by remember { mutableStateOf(PoseFraming.FULL_BODY) }
+            var category by remember { mutableStateOf(PoseCategory.CREATIVE) }
+            val importCategories = remember {
+                listOf(
+                    PoseCategory.CREATIVE,
+                    PoseCategory.PORTRAIT,
+                    PoseCategory.FASHION,
+                    PoseCategory.CASUAL,
+                    PoseCategory.STANDING,
+                    PoseCategory.SITTING
+                )
+            }
 
             AlertDialog(
                 onDismissRequest = onDismiss,
@@ -122,6 +135,18 @@ fun CustomPoseImportDialog(
                                 )
                             }
                         }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            importCategories.forEach { cat ->
+                                FilterChip(
+                                    selected = category == cat,
+                                    onClick = { category = cat },
+                                    label = { Text(cat.label) }
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Processed offline on this device. Your original photo is never uploaded or stored inside the pose library.",
@@ -135,7 +160,7 @@ fun CustomPoseImportDialog(
                 },
                 confirmButton = {
                     Button(
-                        onClick = { onSave(name, PoseCategory.CREATIVE, framing, state.landmarks) }
+                        onClick = { onSave(name, category, framing, state.landmarks) }
                     ) {
                         Text("Save Pose")
                     }

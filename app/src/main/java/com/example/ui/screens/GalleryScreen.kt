@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -83,14 +89,45 @@ fun GalleryScreen(
     val context = LocalContext.current
     var previewPhoto by remember { mutableStateOf<CapturedPhoto?>(null) }
     var pendingDeleteIds by remember { mutableStateOf<List<Long>?>(null) }
+    var pendingExportPhoto by remember { mutableStateOf<CapturedPhoto?>(null) }
+    var localNotice by remember { mutableStateOf<String?>(null) }
+
+    val legacyWritePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingExportPhoto
+        pendingExportPhoto = null
+        if (granted && target != null) {
+            onExportPhoto(target)
+        } else if (!granted) {
+            localNotice = "Storage permission is required to save photos to the gallery on Android 7–9."
+        }
+    }
+
+    val requestExport: (CapturedPhoto) -> Unit = { photo ->
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingExportPhoto = photo
+            legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            onExportPhoto(photo)
+        }
+    }
 
     val activePreview = previewPhoto
     if (activePreview != null) {
         BackHandler { previewPhoto = null }
         PhotoFullscreenPreview(
             photo = activePreview,
+            statusMessage = localNotice ?: statusMessage,
+            onDismissStatus = {
+                localNotice = null
+                onDismissStatus()
+            },
             onBack = { previewPhoto = null },
-            onSave = { onExportPhoto(activePreview) },
+            onSave = { requestExport(activePreview) },
             onShare = {
                 val intent = onCreateShareIntent(activePreview)
                 if (intent != null) {
@@ -142,7 +179,8 @@ fun GalleryScreen(
                     }
                 }
 
-                if (statusMessage != null) {
+                val bannerMsg = localNotice ?: statusMessage
+                if (bannerMsg != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -154,8 +192,8 @@ fun GalleryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(statusMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            IconButton(onClick = onDismissStatus) {
+                            Text(bannerMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { localNotice = null; onDismissStatus() }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
                             }
                         }
@@ -290,6 +328,8 @@ fun GalleryScreen(
 @Composable
 private fun PhotoFullscreenPreview(
     photo: CapturedPhoto,
+    statusMessage: String?,
+    onDismissStatus: () -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit,
     onShare: () -> Unit,
@@ -384,6 +424,30 @@ private fun PhotoFullscreenPreview(
                         style = MaterialTheme.typography.labelSmall,
                         color = AlignmentReady
                     )
+                }
+                if (statusMessage != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = statusMessage,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onDismissStatus) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
