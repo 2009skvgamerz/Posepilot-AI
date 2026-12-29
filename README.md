@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/AI-MediaPipe%20on--device-0097A7" alt="MediaPipe on-device">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache License 2.0">
-  <img src="https://img.shields.io/badge/version-1.0.0%20pre--release-orange" alt="Version 1.0.0 pre-release">
+  <img src="https://img.shields.io/badge/version-1.0.0%20full%20release-brightgreen" alt="Version 1.0.0 full release">
 </p>
 
 <a id="agenda"></a>
