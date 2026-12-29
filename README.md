@@ -311,7 +311,7 @@ These are upper limits, not guarantees. Thermal throttling needs Android 10 or n
 3. Launch PosePilot and grant camera access.
 
 > [!IMPORTANT]
-> Builds are debug-signed pre-releases. If an update refuses to install, export your photos **before** uninstalling, because uninstalling deletes the in-app gallery.
+> Older APKs were signed with temporary runner-generated keys. The first APK built with the persistent signing key requires a one-time uninstall; export your photos **before** uninstalling, because this deletes the in-app gallery. After that transition, updates install normally when the signing certificate matches and the new `versionCode` is higher.
 
 ### Build from source
 
@@ -343,6 +343,8 @@ Set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, with a key alias of `u
 ### Publish an APK
 
 Open **Actions → Build and publish APK → Run workflow**. Leave `release_tag` empty for a downloadable artifact. With a tag, the workflow builds **the code at that tag** and attaches the APK to its release, so tag the commit you want to ship.
+
+Configure the persistent signing key and GitHub Actions settings once by following [Android APK signing setup](docs/android-apk-signing.md). The workflow keeps the existing `posepilot-debug-apk` artifact and verifies the APK's signer on every build.
 
 ### Project structure
 
@@ -390,7 +392,7 @@ The repository contains 53 unit and Robolectric tests. Before a release, also ch
 
 - Couple and group poses score one person only.
 - Voice coaching is English only.
-- CI creates a new debug key on every run, so a new APK cannot install over an older one.
+- Previous CI APKs used temporary signing keys; the first install of the persistent-key APK needs a one-time reinstall (see the signing setup instructions).
 - Several camera, import and export behaviours still need verification on physical devices (see the checklist above).
 
 ### Contributing
