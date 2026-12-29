@@ -38,22 +38,98 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
 
-      - name: Create debug signing key
+      - name: Create temporary build debug key
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          keytool -genkeypair \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Restore persistent signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_PASSWORD Actions secrets."
+            exit 1
           fi
+          KEYSTORE_PATH="$RUNNER_TEMP/posepilot-upload.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 \
+            -alias upload -storepass "$ANDROID_KEYSTORE_PASSWORD" > /dev/null
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Verify configured signing certificate
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "::error::Set the repository Actions variable ANDROID_SIGNING_CERT_SHA256 to the keystore certificate's 64-character SHA-256 fingerprint."
+            exit 1
+          fi
+          ACTUAL_CERT_SHA256="$(keytool -exportcert \
+            -alias upload \
+            -keystore "$KEYSTORE_PATH" \
+            -storetype PKCS12 \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | cut -d' ' -f1)"
+          EXPECTED_CERT_SHA256="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
+          if [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::The configured keystore certificate does not match ANDROID_SIGNING_CERT_SHA256."
+            exit 1
+          fi
+          echo "ANDROID_SIGNING_CERT_SHA256=$ACTUAL_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "Verified signing certificate SHA-256: $ACTUAL_CERT_SHA256"
 
       - name: Build debug APK
         run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Sign APK with persistent key
+        env:
+          APK_PATH: app/build/outputs/apk/debug/app-debug.apk
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$ANDROID_SDK/build-tools" \
+            -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::Could not find apksigner in the Android SDK build-tools."
+            exit 1
+          fi
+          echo "APKSIGNER=$APKSIGNER" >> "$GITHUB_ENV"
+          SIGNED_APK="$RUNNER_TEMP/app-debug-signed.apk"
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-type PKCS12 \
+            --ks-key-alias upload \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out "$SIGNED_APK" \
+            "$APK_PATH"
+          mv "$SIGNED_APK" "$APK_PATH"
+          chmod 600 "$APK_PATH"
+
+      - name: Verify APK signing certificate
+        env:
+          APK_PATH: app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
+          APK_CERT_SHA256="$("$APKSIGNER" verify --print-certs "$APK_PATH" |
+            awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2); exit }')"
+          if [ "$APK_CERT_SHA256" != "$ANDROID_SIGNING_CERT_SHA256" ]; then
+            echo "::error::APK signing certificate differs from the pinned certificate fingerprint."
+            exit 1
+          fi
+          echo "APK signing certificate matches the pinned SHA-256 fingerprint."
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
