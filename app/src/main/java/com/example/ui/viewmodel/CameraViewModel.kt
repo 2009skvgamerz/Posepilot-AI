@@ -9,6 +9,8 @@ import com.example.camera.AnalyzedFrame
 import com.example.camera.CameraCapabilities
 import com.example.camera.CameraManager
 import com.example.core.AppContainer
+import com.example.domain.camera.AspectRatioCropper
+import com.example.domain.camera.NormalizedCropRect
 import com.example.domain.coaching.AutoCaptureController
 import com.example.domain.coaching.CoachEngine
 import com.example.domain.gallery.BestShotEvaluator
@@ -17,6 +19,7 @@ import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.PoseMatcher
 import com.example.domain.model.AlignmentStage
 import com.example.domain.model.AppPreferences
+import com.example.domain.model.AspectRatioOption
 import com.example.domain.model.CameraMode
 import com.example.domain.model.CompositionMetrics
 import com.example.domain.model.LandmarkIndices
@@ -59,6 +62,9 @@ data class CameraUiState(
     val cameraReady: Boolean = false,
     val cameraBindError: String? = null,
     val burstEnabled: Boolean = false,
+    val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
+    val exposureIndex: Int = 0,
+    val exposureEvLabel: String = "0.0 EV",
     val groupExpectedCount: Int = 2,
     val modelStatus: ModelStatus = ModelStatus.Loading,
     val isThermallyThrottled: Boolean = false,
@@ -134,6 +140,9 @@ class CameraViewModel(
     private var latestFramingCompleteness: Float = 0.8f
 
     @Volatile
+    private var latestCropRect: NormalizedCropRect = NormalizedCropRect.FULL
+
+    @Volatile
     private var currentPrefs: AppPreferences = AppPreferences()
 
     @Volatile
@@ -141,6 +150,33 @@ class CameraViewModel(
 
     private var hasAppliedInitialPrefs = false
     private var countdownJobRunning = false
+
+    fun currentFrameCropRect(frameWidth: Int = 0, frameHeight: Int = 0): NormalizedCropRect {
+        val state = _uiState.value
+        val w = when {
+            frameWidth > 0 -> frameWidth
+            state.capabilities.previewWidth > 0 -> state.capabilities.previewWidth
+            _liveState.value.liveImageWidth > 0 -> _liveState.value.liveImageWidth
+            else -> 0
+        }
+        val h = when {
+            frameHeight > 0 -> frameHeight
+            state.capabilities.previewHeight > 0 -> state.capabilities.previewHeight
+            _liveState.value.liveImageHeight > 0 -> _liveState.value.liveImageHeight
+            else -> 0
+        }
+        return AspectRatioCropper.computeNormalizedCrop(w, h, state.aspectRatio)
+    }
+
+    private fun formatEvLabel(index: Int, stepEv: Float): String {
+        val ev = index * stepEv
+        val rounded = kotlin.math.round(ev * 10f) / 10f
+        return when {
+            rounded > 0f -> String.format(java.util.Locale.US, "+%.1f EV", rounded)
+            rounded < 0f -> String.format(java.util.Locale.US, "%.1f EV", rounded)
+            else -> "0.0 EV"
+        }
+    }
 
     fun applyInitialPreferences(prefs: AppPreferences, preselectedPose: PoseDefinition?) {
         currentPrefs = prefs
@@ -154,6 +190,7 @@ class CameraViewModel(
                     voiceEnabled = prefs.voiceEnabled,
                     autoCaptureEnabled = prefs.autoCaptureEnabled,
                     timerSeconds = prefs.defaultTimerSeconds,
+                    aspectRatio = prefs.aspectRatio,
                     overlayTransform = state.overlayTransform.copy(
                         style = prefs.overlayStyle,
                         opacity = prefs.overlayOpacity
@@ -161,6 +198,7 @@ class CameraViewModel(
                     activePose = preselectedPose ?: state.activePose
                 )
             }
+            latestCropRect = currentFrameCropRect()
         } else if (preselectedPose != null && _uiState.value.activePose?.id != preselectedPose.id) {
             selectPose(preselectedPose)
         }
@@ -252,11 +290,14 @@ class CameraViewModel(
         if (_uiState.value.mode == CameraMode.PHOTOGRAPHER) {
             val live = _liveState.value
             val validLandmarks = live.liveLandmarks.takeIf { live.hasValidPerson && it.size >= 33 }
+            val cropRect = currentFrameCropRect(live.liveImageWidth, live.liveImageHeight)
+            latestCropRect = cropRect
             val rawComp = CompositionAnalyzer.analyze(
                 landmarks = validLandmarks,
                 meanLuminance = latestLuminance,
                 horizonRollDeg = rollDeg,
-                isFrontCamera = _uiState.value.useFrontCamera
+                isFrontCamera = _uiState.value.useFrontCamera,
+                cropRect = cropRect
             )
             val comp = if (validLandmarks == null) {
                 rawComp.copy(
@@ -351,12 +392,20 @@ class CameraViewModel(
 
         val primaryPose = confirmedPoses.first()
 
+        val cropRect = AspectRatioCropper.computeNormalizedCrop(
+            frameWidth = detection.imageWidth,
+            frameHeight = detection.imageHeight,
+            ratio = state.aspectRatio
+        )
+        latestCropRect = cropRect
+
         // Experimental multi-person tracking path (Group Mode only)
         if (state.mode == CameraMode.GROUP) {
             val groupEval = GroupFramingEvaluator.evaluate(
                 confirmedPoses = confirmedPoses,
                 expectedPeople = expected,
-                lowLight = lowLight
+                lowLight = lowLight,
+                cropRect = cropRect
             )
             latestFramingCompleteness = groupEval.framingCompleteness
             _liveState.update {
@@ -379,7 +428,8 @@ class CameraViewModel(
                 landmarks = primaryPose,
                 meanLuminance = latestLuminance,
                 horizonRollDeg = latestHorizonRollDeg,
-                isFrontCamera = state.useFrontCamera
+                isFrontCamera = state.useFrontCamera,
+                cropRect = cropRect
             )
             latestFramingCompleteness = when {
                 !comp.hasSubject -> 0.4f
@@ -570,7 +620,9 @@ class CameraViewModel(
                 useFrontCamera = nextFront,
                 cameraReady = false,
                 cameraBindError = null,
-                flashEnabled = if (nextFront) false else it.flashEnabled
+                flashEnabled = if (nextFront) false else it.flashEnabled,
+                exposureIndex = 0,
+                exposureEvLabel = "0.0 EV"
             )
         }
     }
@@ -596,15 +648,44 @@ class CameraViewModel(
         _uiState.update { it.copy(flashEnabled = next) }
     }
 
+    fun cycleAspectRatio() {
+        setAspectRatio(AspectRatioCropper.nextRatio(_uiState.value.aspectRatio))
+    }
+
+    fun setAspectRatio(ratio: AspectRatioOption) {
+        _uiState.update { it.copy(aspectRatio = ratio) }
+        latestCropRect = currentFrameCropRect()
+        viewModelScope.launch {
+            container.preferencesStore.update { it.copy(aspectRatio = ratio) }
+        }
+    }
+
+    fun setExposureIndex(index: Int) {
+        val cap = _uiState.value.capabilities
+        if (!cap.supportsExposureCompensation) return
+        val clamped = index.coerceIn(cap.exposureMinIndex, cap.exposureMaxIndex)
+        val label = formatEvLabel(clamped, cap.exposureStepEv)
+        _uiState.update { it.copy(exposureIndex = clamped, exposureEvLabel = label) }
+        cameraManager.setExposureCompensation(clamped) { applied ->
+            val appliedLabel = formatEvLabel(applied, cap.exposureStepEv)
+            _uiState.update { it.copy(exposureIndex = applied, exposureEvLabel = appliedLabel) }
+        }
+    }
+
     fun setCapabilities(cap: CameraCapabilities) {
+        val evIndex = if (cap.supportsExposureCompensation) cap.currentExposureIndex else 0
+        val evLabel = if (cap.supportsExposureCompensation) formatEvLabel(evIndex, cap.exposureStepEv) else "0.0 EV"
         _uiState.update {
             it.copy(
                 capabilities = cap,
                 cameraReady = true,
                 cameraBindError = null,
-                flashEnabled = if (!cap.hasFlash) false else it.flashEnabled
+                flashEnabled = if (!cap.hasFlash) false else it.flashEnabled,
+                exposureIndex = evIndex,
+                exposureEvLabel = evLabel
             )
         }
+        latestCropRect = currentFrameCropRect(cap.previewWidth, cap.previewHeight)
     }
 
     fun setMode(mode: CameraMode) {
@@ -708,6 +789,12 @@ class CameraViewModel(
                 currentFile = file
                 cameraManager.capturePhoto(file)
                 currentFile = null
+                // Crop before scoring so sharpness, exposure, framing, dimensions, and burst ranking match saved output.
+                container.galleryRepository.cropJpegIfNeeded(
+                    file = file,
+                    ratio = state.aspectRatio,
+                    jpegQuality = currentPrefs.imageQuality.jpegQuality
+                )
                 if (currentPrefs.captureSoundEnabled) {
                     container.voiceCoach.playShutterSound()
                 }

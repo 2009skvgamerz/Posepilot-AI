@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,11 +103,13 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.ai.FrameGate
 import com.example.ai.ThermalLevel
+import com.example.domain.camera.AspectRatioCropper
 import com.example.domain.matching.CoordMapper
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.PreviewScaleMode
 import com.example.domain.model.AlignmentStage
 import com.example.domain.model.AppPreferences
+import com.example.domain.model.AspectRatioOption
 import com.example.domain.model.CameraMode
 import com.example.domain.model.ModelStatus
 import com.example.domain.model.OverlayStyle
@@ -160,6 +163,22 @@ fun CameraScreen(
     var showPosePicker by remember { mutableStateOf(false) }
     var showTimerSheet by remember { mutableStateOf(false) }
     var bindAttempt by remember { mutableIntStateOf(0) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var focusTriggerId by remember { mutableIntStateOf(0) }
+    var focusSucceeded by remember { mutableStateOf<Boolean?>(null) }
+    var focusReticleVisible by remember { mutableStateOf(false) }
+    var isDraggingEv by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focusTriggerId, isDraggingEv) {
+        if (focusTriggerId > 0 && !isDraggingEv) {
+            delay(2500L)
+            focusReticleVisible = false
+        }
+    }
+
+    LaunchedEffect(state.useFrontCamera) {
+        focusReticleVisible = false
+    }
 
     LaunchedEffect(prefs, preselectedPose?.id) {
         viewModel.applyInitialPreferences(prefs, preselectedPose)
@@ -249,7 +268,7 @@ fun CameraScreen(
 
     val previewView = remember {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
             // PERFORMANCE uses SurfaceView (zero-copy overlay, lower latency/thermals).
             // CameraX automatically falls back to TextureView on unsupported legacy drivers.
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
@@ -303,20 +322,19 @@ fun CameraScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Rule of Thirds Grid Overlay
-        if (state.showGrid) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val gridColor = Color.White.copy(alpha = 0.28f)
-                drawLine(gridColor, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), 1.5f)
-                drawLine(gridColor, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), 1.5f)
-                drawLine(gridColor, Offset(0f, size.height / 3f), Offset(size.width, size.height / 3f), 1.5f)
-                drawLine(gridColor, Offset(0f, size.height * 2f / 3f), Offset(size.width, size.height * 2f / 3f), 1.5f)
-            }
-        }
+        // 2. Aspect-ratio letterbox mask & rule-of-thirds grid aligned to FIT_CENTER frame
+        AspectRatioMaskLayer(
+            viewModel = viewModel,
+            aspectRatio = state.aspectRatio,
+            previewWidth = state.capabilities.previewWidth,
+            previewHeight = state.capabilities.previewHeight,
+            showGrid = state.showGrid
+        )
 
-        // 3. Reference Pose Overlay (draggable!) — isolated leaf collects liveState
+        // 3. Reference Pose Overlay — isolated leaf collects liveState
         val activePose = state.activePose
-        if (activePose != null && state.overlayTransform.visible && state.mode != CameraMode.PHOTOGRAPHER) {
+        val overlayDraggable = activePose != null && state.overlayTransform.visible && state.mode != CameraMode.PHOTOGRAPHER
+        if (overlayDraggable && activePose != null) {
             ReferencePoseOverlayLayer(
                 viewModel = viewModel,
                 activePose = activePose,
@@ -337,7 +355,10 @@ fun CameraScreen(
         if (state.mode == CameraMode.PHOTOGRAPHER) {
             PhotographerOverlayLayer(
                 viewModel = viewModel,
-                isFrontCamera = state.useFrontCamera
+                isFrontCamera = state.useFrontCamera,
+                aspectRatio = state.aspectRatio,
+                previewWidth = state.capabilities.previewWidth,
+                previewHeight = state.capabilities.previewHeight
             )
         }
 
@@ -345,9 +366,59 @@ fun CameraScreen(
         if (state.mode == CameraMode.GROUP) {
             GroupBoxesOverlayLayer(
                 viewModel = viewModel,
-                isFrontCamera = state.useFrontCamera
+                isFrontCamera = state.useFrontCamera,
+                aspectRatio = state.aspectRatio
             )
         }
+
+        // 6b. Unified Viewfinder Gesture Surface (tap-to-focus + drag overlay without blocking each other)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(state.cameraReady, state.useFrontCamera) {
+                    detectTapGestures { offset ->
+                        if (state.cameraReady) {
+                            focusPoint = offset
+                            focusSucceeded = null
+                            focusReticleVisible = true
+                            focusTriggerId++
+                            viewModel.cameraManager.focusAndMeter(previewView, offset.x, offset.y) { ok ->
+                                focusSucceeded = ok
+                            }
+                        }
+                    }
+                }
+                .then(
+                    if (overlayDraggable) {
+                        Modifier.pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                viewModel.updateOverlayTransform { t ->
+                                    t.copy(
+                                        offsetX = (t.offsetX + dragAmount.x).coerceIn(-400f, 400f),
+                                        offsetY = (t.offsetY + dragAmount.y).coerceIn(-500f, 500f)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+
+        // 6c. Tap-to-Focus Reticle + Conditional Exposure Compensation (EV) Slider
+        FocusReticleAndEvOverlay(
+            focusPoint = focusPoint,
+            focusTriggerId = focusTriggerId,
+            focusSucceeded = focusSucceeded,
+            visible = focusReticleVisible,
+            capabilities = state.capabilities,
+            exposureIndex = state.exposureIndex,
+            exposureEvLabel = state.exposureEvLabel,
+            onExposureIndexChange = viewModel::setExposureIndex,
+            onDraggingChange = { isDraggingEv = it }
+        )
 
         // 7. Top Floating Control Bar
         Column(
@@ -408,25 +479,60 @@ fun CameraScreen(
                 }
             }
 
-            // Camera Mode Selector Pills
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp)
+            // Camera Mode Selector Pills + Aspect Ratio Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(CameraMode.entries) { mode ->
-                    val selected = state.mode == mode
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    items(CameraMode.entries) { mode ->
+                        val selected = state.mode == mode
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { viewModel.setMode(mode) }
+                                .testTag("camera_mode_${mode.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
+                        .clickable { viewModel.cycleAspectRatio() }
+                        .testTag("camera_aspect_ratio_button")
+                ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.55f),
-                        modifier = Modifier
-                            .clickable { viewModel.setMode(mode) }
-                            .testTag("camera_mode_${mode.name.lowercase()}")
+                        color = if (state.aspectRatio != AspectRatioOption.RATIO_4_3) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                        } else {
+                            Color.Black.copy(alpha = 0.62f)
+                        },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                     ) {
                         Text(
-                            text = mode.label,
+                            text = state.aspectRatio.label,
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                         )
                     }
                 }
@@ -690,6 +796,16 @@ fun CameraScreen(
                 CoachingCueBanner(viewModel = viewModel, mode = state.mode)
             }
 
+            // Quick Pose Carousel — switches guide instantly without rebinding CameraX
+            if ((state.mode == CameraMode.POSE_COACH || state.mode == CameraMode.SELF) && allPoses.isNotEmpty()) {
+                QuickPoseCarousel(
+                    poses = allPoses,
+                    selectedPoseId = state.activePose?.id,
+                    overlayStyle = state.overlayTransform.style,
+                    onSelectPose = viewModel::selectPose
+                )
+            }
+
             // Secondary toggles bar
             val poseShortLabel = remember(state.activePose?.id) {
                 state.activePose?.name?.substringBefore(" ") ?: "Pose"
@@ -832,6 +948,25 @@ fun CameraScreen(
 }
 
 @Composable
+private fun AspectRatioMaskLayer(
+    viewModel: CameraViewModel,
+    aspectRatio: AspectRatioOption,
+    previewWidth: Int,
+    previewHeight: Int,
+    showGrid: Boolean
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    val imgW = if (previewWidth > 0) previewWidth else live.liveImageWidth
+    val imgH = if (previewHeight > 0) previewHeight else live.liveImageHeight
+    AspectRatioMaskAndGridOverlay(
+        aspectRatio = aspectRatio,
+        imageWidth = imgW,
+        imageHeight = imgH,
+        showGrid = showGrid
+    )
+}
+
+@Composable
 private fun ReferencePoseOverlayLayer(
     viewModel: CameraViewModel,
     activePose: PoseDefinition,
@@ -847,19 +982,7 @@ private fun ReferencePoseOverlayLayer(
         secondaryColor = Color.White,
         transform = transform,
         warningJoints = if (showWarnings) live.warningJointIndices else emptySet(),
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    viewModel.updateOverlayTransform { t ->
-                        t.copy(
-                            offsetX = (t.offsetX + dragAmount.x).coerceIn(-400f, 400f),
-                            offsetY = (t.offsetY + dragAmount.y).coerceIn(-500f, 500f)
-                        )
-                    }
-                }
-            }
+        modifier = Modifier.fillMaxSize()
     )
 }
 
@@ -880,6 +1003,7 @@ private fun LiveSkeletonOverlayLayer(
             imageHeight = live.liveImageHeight,
             isFrontCamera = isFrontCamera,
             minVisibility = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
+            scaleMode = PreviewScaleMode.FIT_CENTER,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -888,41 +1012,47 @@ private fun LiveSkeletonOverlayLayer(
 @Composable
 private fun PhotographerOverlayLayer(
     viewModel: CameraViewModel,
-    isFrontCamera: Boolean
+    isFrontCamera: Boolean,
+    aspectRatio: AspectRatioOption,
+    previewWidth: Int,
+    previewHeight: Int
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
     PhotographerOverlay(
         metrics = live.composition,
         showSubjectBox = live.hasValidPerson && live.composition.hasSubject && live.liveImageWidth > 0,
-        imageWidth = live.liveImageWidth,
-        imageHeight = live.liveImageHeight,
-        isFrontCamera = isFrontCamera
+        imageWidth = if (live.liveImageWidth > 0) live.liveImageWidth else previewWidth,
+        imageHeight = if (live.liveImageHeight > 0) live.liveImageHeight else previewHeight,
+        isFrontCamera = isFrontCamera,
+        aspectRatio = aspectRatio
     )
 }
 
 @Composable
 private fun GroupBoxesOverlayLayer(
     viewModel: CameraViewModel,
-    isFrontCamera: Boolean
+    isFrontCamera: Boolean,
+    aspectRatio: AspectRatioOption
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
     val boxes = live.multiPerson.boxes
     if (!live.hasValidPerson || boxes.isEmpty() || live.liveImageWidth <= 0) return
     val imgW = live.liveImageWidth
     val imgH = live.liveImageHeight
+    val cropRect = AspectRatioCropper.computeNormalizedCrop(imgW, imgH, aspectRatio)
     Canvas(modifier = Modifier.fillMaxSize()) {
         boxes.forEach { box ->
             val p1 = CoordMapper.mapLandmarkToView(
-                PoseLandmark(box.left, box.top), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+                PoseLandmark(box.left, box.top), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
             )
             val p2 = CoordMapper.mapLandmarkToView(
-                PoseLandmark(box.right, box.bottom), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+                PoseLandmark(box.right, box.bottom), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
             )
             val left = minOf(p1.x, p2.x)
             val right = maxOf(p1.x, p2.x)
             val top = minOf(p1.y, p2.y)
             val bottom = maxOf(p1.y, p2.y)
-            val edgeWarn = GroupFramingEvaluator.isClipped(box)
+            val edgeWarn = GroupFramingEvaluator.isClipped(box, cropRect)
             val boxColor = if (edgeWarn) AlignmentAlmost else AlignmentReady
             val width = (right - left).coerceAtLeast(16f)
             val height = (bottom - top).coerceAtLeast(16f)
@@ -1122,12 +1252,20 @@ private fun PhotographerOverlay(
     showSubjectBox: Boolean,
     imageWidth: Int,
     imageHeight: Int,
-    isFrontCamera: Boolean
+    isFrontCamera: Boolean,
+    aspectRatio: AspectRatioOption
 ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val barHalf = size.width * 0.16f
+        val (cropPx, _) = computeFitCenterCropBounds(
+            viewWidth = size.width,
+            viewHeight = size.height,
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            aspectRatio = aspectRatio
+        )
+        val cx = cropPx.center.x
+        val cy = cropPx.center.y
+        val barHalf = cropPx.width * 0.16f
         val levelColor = if (metrics.isHorizonLevel) AlignmentReady else AlignmentAlmost
 
         // Static horizontal reference ticks and center bubble dot when level
@@ -1142,15 +1280,15 @@ private fun PhotographerOverlay(
             drawLine(levelColor, Offset(cx - barHalf, cy), Offset(cx + barHalf, cy), 5f)
         }
 
-        // Detected subject framing box mapped through CoordMapper for exact preview parity
+        // Detected subject framing box mapped through CoordMapper for exact FIT_CENTER parity
         if (showSubjectBox) {
             val p1 = CoordMapper.mapLandmarkToView(
                 PoseLandmark(metrics.subjectLeft, metrics.subjectTop),
-                imageWidth, imageHeight, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+                imageWidth, imageHeight, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
             )
             val p2 = CoordMapper.mapLandmarkToView(
                 PoseLandmark(metrics.subjectRight, metrics.subjectBottom),
-                imageWidth, imageHeight, size.width, size.height, isFrontCamera, PreviewScaleMode.FILL_CENTER
+                imageWidth, imageHeight, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
             )
             val left = minOf(p1.x, p2.x).coerceIn(0f, size.width)
             val right = maxOf(p1.x, p2.x).coerceIn(0f, size.width)
@@ -1178,12 +1316,14 @@ private fun PhotographerOverlay(
             drawLine(boxColor, Offset(right - corner, bottom), Offset(right, bottom), stroke)
             drawLine(boxColor, Offset(right, bottom - corner), Offset(right, bottom), stroke)
 
-            // Edge warning accents for head or feet cut-off
+            // Edge warning accents aligned to the active crop boundary
             if (metrics.headCutOff) {
-                drawLine(AlignmentWarning, Offset(left, 6f), Offset(right, 6f), 8f)
+                val warnY = (cropPx.top + 6f).coerceIn(6f, size.height - 6f)
+                drawLine(AlignmentWarning, Offset(maxOf(left, cropPx.left), warnY), Offset(minOf(right, cropPx.right), warnY), 8f)
             }
             if (metrics.feetCutOff) {
-                drawLine(AlignmentWarning, Offset(left, size.height - 6f), Offset(right, size.height - 6f), 8f)
+                val warnY = (cropPx.bottom - 6f).coerceIn(6f, size.height - 6f)
+                drawLine(AlignmentWarning, Offset(maxOf(left, cropPx.left), warnY), Offset(minOf(right, cropPx.right), warnY), 8f)
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AccentOption
 import com.example.domain.model.AppPreferences
+import com.example.domain.model.AspectRatioOption
 import com.example.domain.model.ImageQualityOption
 import com.example.domain.model.OverlayStyle
 import com.example.domain.model.PerformanceMode
@@ -46,6 +47,7 @@ class PreferencesStore(private val context: Context) {
         val AUTO_STABILITY_SEC = floatPreferencesKey("auto_stability_sec")
         val AUTO_THRESHOLD = intPreferencesKey("auto_threshold")
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
+        val ASPECT_RATIO = stringPreferencesKey("aspect_ratio")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.posePilotDataStore.data
@@ -73,7 +75,8 @@ class PreferencesStore(private val context: Context) {
             autoCaptureEnabled = p[Keys.AUTO_CAPTURE] ?: false,
             autoStabilitySeconds = (p[Keys.AUTO_STABILITY_SEC] ?: 1.6f).coerceIn(0.8f, 4.0f),
             autoThresholdPercent = (p[Keys.AUTO_THRESHOLD] ?: 82).coerceIn(65, 95),
-            performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED)
+            performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED),
+            aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3)
         )
     }
 
@@ -99,7 +102,8 @@ class PreferencesStore(private val context: Context) {
                 autoCaptureEnabled = p[Keys.AUTO_CAPTURE] ?: false,
                 autoStabilitySeconds = p[Keys.AUTO_STABILITY_SEC] ?: 1.6f,
                 autoThresholdPercent = p[Keys.AUTO_THRESHOLD] ?: 82,
-                performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED)
+                performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED),
+                aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3)
             )
             val next = transform(current)
             p[Keys.ONBOARDING_COMPLETED] = next.onboardingCompleted
@@ -122,6 +126,7 @@ class PreferencesStore(private val context: Context) {
             p[Keys.AUTO_STABILITY_SEC] = next.autoStabilitySeconds
             p[Keys.AUTO_THRESHOLD] = next.autoThresholdPercent
             p[Keys.PERFORMANCE_MODE] = next.performanceMode.name
+            p[Keys.ASPECT_RATIO] = next.aspectRatio.name
         }
     }
 

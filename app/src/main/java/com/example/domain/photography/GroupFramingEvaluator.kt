@@ -1,5 +1,6 @@
 package com.example.domain.photography
 
+import com.example.domain.camera.NormalizedCropRect
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.model.CameraMode
 import com.example.domain.model.MultiPersonResult
@@ -23,7 +24,8 @@ object GroupFramingEvaluator {
     fun evaluate(
         confirmedPoses: List<List<PoseLandmark>>,
         expectedPeople: Int,
-        lowLight: Boolean = false
+        lowLight: Boolean = false,
+        cropRect: NormalizedCropRect = NormalizedCropRect.FULL
     ): GroupFramingEvaluation {
         val expected = expectedPeople.coerceIn(2, MAX_SUPPORTED_PEOPLE)
         if (confirmedPoses.isEmpty()) {
@@ -68,7 +70,7 @@ object GroupFramingEvaluator {
             )
         }
 
-        val clippedCount = boxes.count { isClipped(it) }
+        val clippedCount = boxes.count { isClipped(it, cropRect) }
         val coverage = (boxes.size.toFloat() / expected.toFloat()).coerceIn(0f, 1f)
         val clipPenalty = (clippedCount.toFloat() / boxes.size.toFloat()) * 0.35f
         val completeness = (coverage * 0.85f + 0.15f - clipPenalty).coerceIn(0.2f, 1f)
@@ -92,10 +94,15 @@ object GroupFramingEvaluator {
         )
     }
 
-    fun isClipped(rect: NormalizedRect): Boolean {
-        return rect.left < EDGE_MARGIN ||
-            rect.right > 1f - EDGE_MARGIN ||
-            rect.top < EDGE_MARGIN ||
-            rect.bottom > 1f - EDGE_MARGIN
+    fun isClipped(
+        rect: NormalizedRect,
+        cropRect: NormalizedCropRect = NormalizedCropRect.FULL
+    ): Boolean {
+        val marginX = cropRect.width * EDGE_MARGIN
+        val marginY = cropRect.height * EDGE_MARGIN
+        return rect.left < cropRect.left + marginX ||
+            rect.right > cropRect.right - marginX ||
+            rect.top < cropRect.top + marginY ||
+            rect.bottom > cropRect.bottom - marginY
     }
 }

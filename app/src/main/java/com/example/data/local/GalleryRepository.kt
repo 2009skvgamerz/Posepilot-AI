@@ -3,7 +3,10 @@ package com.example.data.local
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -12,7 +15,9 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.example.core.AppConfig
+import com.example.domain.camera.AspectRatioCropper
 import com.example.domain.gallery.BestShotEvaluator
+import com.example.domain.model.AspectRatioOption
 import com.example.domain.model.BestShotMetrics
 import com.example.domain.model.CapturedPhoto
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,6 +114,157 @@ class GalleryRepository(
     fun createOutputFile(suffix: String = ""): File {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         return File(photosDir, "POSEPILOT_${stamp}${suffix}.jpg")
+    }
+
+    /**
+     * Crops a saved JPEG to [ratio] using BitmapRegionDecoder so the full image is
+     * never loaded into memory at once, while preserving original EXIF orientation and
+     * camera metadata. If cropping fails for any reason, the original file is kept untouched.
+     */
+    suspend fun cropJpegIfNeeded(
+        file: File,
+        ratio: AspectRatioOption,
+        jpegQuality: Int = 96
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!file.exists() || file.length() <= 0L) {
+            return@withContext Result.failure(IllegalArgumentException("Captured photo file is missing or empty."))
+        }
+        val tempFile = File(file.parentFile ?: photosDir, "${file.name}.crop.tmp")
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 1 || rawH <= 1) return@withContext Result.success(false)
+
+            val srcExif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
+            val orientation = srcExif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            ) ?: ExifInterface.ORIENTATION_NORMAL
+
+            val swapsAxes = orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                orientation == ExifInterface.ORIENTATION_TRANSVERSE ||
+                orientation == ExifInterface.ORIENTATION_ROTATE_270
+            val uprightW = if (swapsAxes) rawH else rawW
+            val uprightH = if (swapsAxes) rawW else rawH
+
+            val uprightCrop = AspectRatioCropper.computeUprightCropRect(uprightW, uprightH, ratio)
+            if (uprightCrop.isFullImage(uprightW, uprightH)) {
+                return@withContext Result.success(false)
+            }
+
+            val rawCrop = AspectRatioCropper.rawCropFromUpright(
+                rawWidth = rawW,
+                rawHeight = rawH,
+                uprightCrop = uprightCrop,
+                exifOrientation = orientation
+            )
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            var decoder: BitmapRegionDecoder? = null
+            var cropped: Bitmap? = null
+            try {
+                FileInputStream(file).use { input ->
+                    decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        BitmapRegionDecoder.newInstance(input)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        BitmapRegionDecoder.newInstance(input, false)
+                    }
+                    cropped = decoder?.decodeRegion(
+                        Rect(rawCrop.left, rawCrop.top, rawCrop.right, rawCrop.bottom),
+                        decodeOpts
+                    )
+                }
+                val resultBitmap = cropped ?: error("Region decoder returned null bitmap.")
+                val quality = jpegQuality.coerceIn(70, 100)
+                FileOutputStream(tempFile).use { out ->
+                    check(resultBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+                        "Failed to encode cropped JPEG."
+                    }
+                }
+                val croppedW = resultBitmap.width
+                val croppedH = resultBitmap.height
+                if (srcExif != null && tempFile.length() > 0L) {
+                    runCatching {
+                        val dstExif = ExifInterface(tempFile.absolutePath)
+                        copyExifMetadata(srcExif, dstExif)
+                        dstExif.setAttribute(ExifInterface.TAG_IMAGE_WIDTH, croppedW.toString())
+                        dstExif.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, croppedH.toString())
+                        dstExif.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, croppedW.toString())
+                        dstExif.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, croppedH.toString())
+                        dstExif.saveAttributes()
+                    }
+                }
+            } finally {
+                if (cropped != null && !cropped!!.isRecycled) cropped!!.recycle()
+                runCatching { decoder?.recycle() }
+            }
+
+            if (tempFile.exists() && tempFile.length() > 0L) {
+                if (!tempFile.renameTo(file)) {
+                    tempFile.copyTo(file, overwrite = true)
+                    tempFile.delete()
+                }
+                Result.success(true)
+            } else {
+                tempFile.delete()
+                Result.success(false)
+            }
+        } catch (t: Throwable) {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
+            Result.failure(t)
+        }
+    }
+
+    private fun copyExifMetadata(src: ExifInterface, dst: ExifInterface) {
+        val tags = arrayOf(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.TAG_MAKE,
+            ExifInterface.TAG_MODEL,
+            ExifInterface.TAG_SOFTWARE,
+            ExifInterface.TAG_DATETIME,
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_SUBSEC_TIME,
+            ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+            ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+            ExifInterface.TAG_OFFSET_TIME,
+            ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+            ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+            ExifInterface.TAG_EXPOSURE_TIME,
+            ExifInterface.TAG_F_NUMBER,
+            ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+            ExifInterface.TAG_FOCAL_LENGTH,
+            ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+            ExifInterface.TAG_WHITE_BALANCE,
+            ExifInterface.TAG_FLASH,
+            ExifInterface.TAG_METERING_MODE,
+            ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+            ExifInterface.TAG_EXPOSURE_MODE,
+            ExifInterface.TAG_COLOR_SPACE,
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_ALTITUDE,
+            ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_DATESTAMP,
+            ExifInterface.TAG_LENS_MAKE,
+            ExifInterface.TAG_LENS_MODEL,
+            ExifInterface.TAG_USER_COMMENT
+        )
+        for (tag in tags) {
+            val value = src.getAttribute(tag)
+            if (value != null) {
+                dst.setAttribute(tag, value)
+            }
+        }
     }
 
     suspend fun recordCapturedPhoto(

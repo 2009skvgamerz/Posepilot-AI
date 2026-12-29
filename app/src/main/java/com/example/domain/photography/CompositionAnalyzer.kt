@@ -1,5 +1,7 @@
 package com.example.domain.photography
 
+import com.example.domain.camera.AspectRatioCropper
+import com.example.domain.camera.NormalizedCropRect
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.model.CompositionMetrics
 import com.example.domain.model.LandmarkIndices
@@ -17,7 +19,8 @@ object CompositionAnalyzer {
         meanLuminance: Float,
         horizonRollDeg: Float,
         minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
-        isFrontCamera: Boolean = false
+        isFrontCamera: Boolean = false,
+        cropRect: NormalizedCropRect = NormalizedCropRect.FULL
     ): CompositionMetrics {
         val brightnessStatus = when {
             meanLuminance < 48f -> "Very Dark"
@@ -64,21 +67,33 @@ object CompositionAnalyzer {
         val top = visible.minOf { it.y }.coerceIn(0f, 1f)
         val bottom = visible.maxOf { it.y }.coerceIn(0f, 1f)
 
-        // Display-space horizontal edges match what the user sees on the viewfinder.
-        val displayLeft = if (isFrontCamera) 1f - rawRight else rawLeft
-        val displayRight = if (isFrontCamera) 1f - rawLeft else rawRight
+        // Remap horizontal bounds into display-space (mirrored for front camera)
+        // and then into crop-relative [0..1] space so warnings match the final saved photo.
+        val cropLeft = cropRect.left
+        val cropRight = cropRect.right
+        val cropTop = cropRect.top
+        val cropBottom = cropRect.bottom
+
+        val rawDisplayLeft = if (isFrontCamera) 1f - rawRight else rawLeft
+        val rawDisplayRight = if (isFrontCamera) 1f - rawLeft else rawRight
+
+        val relLeft = AspectRatioCropper.toCropRelative(rawDisplayLeft, cropLeft, cropRight)
+        val relRight = AspectRatioCropper.toCropRelative(rawDisplayRight, cropLeft, cropRight)
+        val relTop = AspectRatioCropper.toCropRelative(top, cropTop, cropBottom)
+        val relBottom = AspectRatioCropper.toCropRelative(bottom, cropTop, cropBottom)
 
         val nose = landmarks[LandmarkIndices.NOSE]
         val noseVisible = HumanPresenceValidator.effectiveConfidence(nose) >= minVisibility
+        val relNoseY = AspectRatioCropper.toCropRelative(nose.y, cropTop, cropBottom)
         val headroom = if (noseVisible) {
-            (nose.y - 0.06f).coerceAtLeast(0f)
+            (relNoseY - 0.06f).coerceAtLeast(0f)
         } else {
-            top
+            relTop.coerceAtLeast(0f)
         }
-        val centerX = (displayLeft + displayRight) * 0.5f
-        val horizontalOffset = centerX - 0.5f
+        val centerX = (relLeft + relRight) * 0.5f
+        val horizontalOffset = (centerX - 0.5f).coerceIn(-0.5f, 0.5f)
 
-        val headCutOff = noseVisible && nose.y < 0.055f
+        val headCutOff = noseVisible && relNoseY < 0.055f
 
         val lAnkleConf = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.LEFT_ANKLE])
         val rAnkleConf = HumanPresenceValidator.effectiveConfidence(landmarks[LandmarkIndices.RIGHT_ANKLE])
@@ -87,9 +102,10 @@ object CompositionAnalyzer {
             if (lAnkleConf >= minVisibility) landmarks[LandmarkIndices.LEFT_ANKLE].y else 0f,
             if (rAnkleConf >= minVisibility) landmarks[LandmarkIndices.RIGHT_ANKLE].y else 0f
         )
-        val feetCutOff = feetVisible && feetBottom > 0.945f
+        val relFeetBottom = AspectRatioCropper.toCropRelative(feetBottom, cropTop, cropBottom)
+        val feetCutOff = feetVisible && relFeetBottom > 0.945f
 
-        val subjectHeight = (bottom - top).coerceIn(0f, 1f)
+        val subjectHeight = (relBottom - relTop).coerceIn(0f, 1.5f)
 
         val tip = when {
             !isLevel -> levelTip(horizonRollDeg)
@@ -97,8 +113,8 @@ object CompositionAnalyzer {
             feetCutOff -> "Avoid cutting off the feet — step back slightly."
             noseVisible && headroom > 0.28f -> "Reduce excessive headroom above the subject."
             subjectHeight < 0.36f -> "Move closer to fill more of the frame."
-            displayLeft < 0.05f -> if (isFrontCamera) "Shift slightly right to stay in frame." else "Move the camera slightly left."
-            displayRight > 0.95f -> if (isFrontCamera) "Shift slightly left to stay in frame." else "Move the camera slightly right."
+            relLeft < 0.05f -> if (isFrontCamera) "Shift slightly right to stay in frame." else "Move the camera slightly left."
+            relRight > 0.95f -> if (isFrontCamera) "Shift slightly left to stay in frame." else "Move the camera slightly right."
             abs(horizontalOffset) > 0.22f -> when {
                 isFrontCamera && horizontalOffset > 0f -> "Step slightly left to balance framing."
                 isFrontCamera -> "Step slightly right to balance framing."
@@ -110,6 +126,7 @@ object CompositionAnalyzer {
             else -> "Composition looks balanced — ready to shoot."
         }
 
+        // Keep subjectLeft/Top/Right/Bottom in full-frame coordinates so FIT_CENTER overlay aligns accurately.
         return CompositionMetrics(
             hasSubject = true,
             subjectLeft = rawLeft,

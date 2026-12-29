@@ -10,6 +10,7 @@ import android.view.Display
 import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -23,11 +24,13 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.example.domain.gallery.BestShotEvaluator
+import com.example.domain.matching.CoordMapper
 import com.example.domain.model.BestShotMetrics
 import com.example.domain.model.ImageQualityOption
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -36,7 +39,14 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 data class CameraCapabilities(
     val hasFrontCamera: Boolean = true,
     val hasRearCamera: Boolean = true,
-    val hasFlash: Boolean = false
+    val hasFlash: Boolean = false,
+    val supportsExposureCompensation: Boolean = false,
+    val exposureMinIndex: Int = 0,
+    val exposureMaxIndex: Int = 0,
+    val exposureStepEv: Float = 0f,
+    val currentExposureIndex: Int = 0,
+    val previewWidth: Int = 0,
+    val previewHeight: Int = 0
 )
 
 data class AnalyzedFrame(
@@ -201,11 +211,33 @@ class CameraManager(private val context: Context) {
                     analysis
                 )
                 activeCamera = camera
+                val expState = camera.cameraInfo.exposureState
+                val expRange = expState.exposureCompensationRange
+                val supportsEv = expState.isExposureCompensationSupported &&
+                    expRange.upper > expRange.lower &&
+                    expState.exposureCompensationStep.toFloat() > 0f
+                val resInfo = preview.resolutionInfo ?: capture.resolutionInfo
+                val (uprightW, uprightH) = if (resInfo != null) {
+                    CoordMapper.uprightDimensions(
+                        resInfo.resolution.width,
+                        resInfo.resolution.height,
+                        resInfo.rotationDegrees
+                    )
+                } else {
+                    0 to 0
+                }
                 onCapabilities(
                     CameraCapabilities(
                         hasFrontCamera = hasFront,
                         hasRearCamera = hasRear,
-                        hasFlash = camera.cameraInfo.hasFlashUnit()
+                        hasFlash = camera.cameraInfo.hasFlashUnit(),
+                        supportsExposureCompensation = supportsEv,
+                        exposureMinIndex = if (supportsEv) expRange.lower else 0,
+                        exposureMaxIndex = if (supportsEv) expRange.upper else 0,
+                        exposureStepEv = if (supportsEv) expState.exposureCompensationStep.toFloat() else 0f,
+                        currentExposureIndex = if (supportsEv) expState.exposureCompensationIndex else 0,
+                        previewWidth = uprightW,
+                        previewHeight = uprightH
                     )
                 )
             }.onFailure { e ->
@@ -228,6 +260,47 @@ class CameraManager(private val context: Context) {
         val capture = imageCapture ?: return
         val hasFlash = activeCamera?.cameraInfo?.hasFlashUnit() == true
         capture.flashMode = if (enabled && hasFlash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+    }
+
+    fun focusAndMeter(
+        previewView: PreviewView,
+        viewX: Float,
+        viewY: Float,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        val camera = activeCamera ?: return
+        if (previewView.width <= 0 || previewView.height <= 0) return
+        runCatching {
+            val point = previewView.meteringPointFactory.createPoint(viewX, viewY)
+            val action = FocusMeteringAction.Builder(
+                point,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            )
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .build()
+            val future = camera.cameraControl.startFocusAndMetering(action)
+            future.addListener({
+                val ok = runCatching { future.get().isFocusSuccessful }.getOrDefault(false)
+                onResult(ok)
+            }, ContextCompat.getMainExecutor(context))
+        }.onFailure {
+            onResult(false)
+        }
+    }
+
+    fun setExposureCompensation(index: Int, onApplied: (Int) -> Unit = {}) {
+        val camera = activeCamera ?: return
+        val expState = camera.cameraInfo.exposureState
+        if (!expState.isExposureCompensationSupported) return
+        val range = expState.exposureCompensationRange
+        val clamped = index.coerceIn(range.lower, range.upper)
+        runCatching {
+            val future = camera.cameraControl.setExposureCompensationIndex(clamped)
+            future.addListener({
+                val applied = runCatching { future.get() }.getOrDefault(clamped)
+                onApplied(applied)
+            }, ContextCompat.getMainExecutor(context))
+        }
     }
 
     suspend fun capturePhoto(outputFile: File): File = suspendCancellableCoroutine { cont ->

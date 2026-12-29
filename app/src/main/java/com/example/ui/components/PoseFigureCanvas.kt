@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.domain.matching.CoordMapper
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.MappedPoint
+import com.example.domain.matching.PreviewScaleMode
 import com.example.domain.model.LandmarkIndices
 import com.example.domain.model.OverlayStyle
 import com.example.domain.model.OverlayTransform
@@ -71,7 +72,8 @@ fun PoseFigureCanvas(
     imageWidth: Int = 0,
     imageHeight: Int = 0,
     isFrontCamera: Boolean = false,
-    minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE
+    minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
+    scaleMode: PreviewScaleMode = PreviewScaleMode.FIT_CENTER
 ) {
     val torsoPath = remember { Path() }
     Canvas(modifier = modifier) {
@@ -96,7 +98,8 @@ fun PoseFigureCanvas(
                     imageHeight = imageHeight,
                     viewWidth = size.width,
                     viewHeight = size.height,
-                    isFrontCamera = isFrontCamera
+                    isFrontCamera = isFrontCamera,
+                    scaleMode = scaleMode
                 )
             } else {
                 CoordMapper.mapReferencePoseToViewport(

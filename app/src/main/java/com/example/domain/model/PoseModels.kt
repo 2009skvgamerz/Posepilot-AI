@@ -162,6 +162,12 @@ enum class ImageQualityOption(val label: String, val jpegQuality: Int) {
     BALANCED("Balanced", 88)
 }
 
+enum class AspectRatioOption(val label: String) {
+    RATIO_4_3("4:3"),
+    RATIO_16_9("16:9"),
+    RATIO_1_1("1:1")
+}
+
 enum class CameraMode(val label: String) {
     POSE_COACH("Pose Coach"),
     PHOTOGRAPHER("Photographer"),
@@ -242,7 +248,8 @@ data class AppPreferences(
     val autoCaptureEnabled: Boolean = false,
     val autoStabilitySeconds: Float = 1.6f,
     val autoThresholdPercent: Int = 82,
-    val performanceMode: PerformanceMode = PerformanceMode.BALANCED
+    val performanceMode: PerformanceMode = PerformanceMode.BALANCED,
+    val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3
 )
 
 data class JointScore(
