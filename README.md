@@ -9,6 +9,7 @@
   <img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.4">
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/AI-MediaPipe%20on--device-0097A7" alt="MediaPipe on-device">
+  <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache License 2.0">
   <img src="https://img.shields.io/badge/version-1.0.0%20pre--release-orange" alt="Version 1.0.0 pre-release">
 </p>
 
@@ -401,4 +402,5 @@ Issues and pull requests are welcome. Run the tests first, and do not attach pho
 
 ### License
 
-No license has been added yet, so all rights are reserved by the author.
+Copyright 2026 Keerthivasan. Licensed under the [Apache License 2.0](LICENSE).
+
