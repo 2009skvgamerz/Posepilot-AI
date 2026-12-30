@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,7 +40,10 @@ import com.example.ui.viewmodel.ImportPoseState
 fun CustomPoseImportDialog(
     state: ImportPoseState,
     onSave: (String, PoseCategory, PoseFraming, List<PoseLandmark>) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    errorTitle: String = "Could Not Import Pose",
+    savedBody: String = "Your new pose guide is now ready inside My Custom Poses and in the Camera Studio.",
+    privacyNote: String = "Processed offline on this device. Your original photo is never uploaded or stored inside the pose library."
 ) {
     when (state) {
         ImportPoseState.Idle -> Unit
@@ -66,7 +70,7 @@ fun CustomPoseImportDialog(
         is ImportPoseState.Error -> {
             AlertDialog(
                 onDismissRequest = onDismiss,
-                title = { Text("Could Not Import Pose") },
+                title = { Text(errorTitle) },
                 text = { Text(state.message) },
                 confirmButton = {
                     Button(onClick = onDismiss) { Text("OK") }
@@ -78,7 +82,7 @@ fun CustomPoseImportDialog(
             AlertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text("Custom Pose Saved") },
-                text = { Text("Your new pose guide is now ready inside My Custom Poses and in the Camera Studio.") },
+                text = { Text(savedBody) },
                 confirmButton = {
                     Button(onClick = onDismiss) { Text("Done") }
                 }
@@ -105,7 +109,10 @@ fun CustomPoseImportDialog(
                 onDismissRequest = onDismiss,
                 title = { Text("Save Custom Pose Guide") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.background,
@@ -167,7 +174,7 @@ fun CustomPoseImportDialog(
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Processed offline on this device. Your original photo is never uploaded or stored inside the pose library.",
+                            text = privacyNote,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

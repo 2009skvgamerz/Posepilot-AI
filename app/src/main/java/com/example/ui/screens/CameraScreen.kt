@@ -129,6 +129,8 @@ import com.example.ui.theme.AlignmentAlmost
 import com.example.ui.theme.AlignmentReady
 import com.example.ui.theme.AlignmentWarning
 import com.example.ui.viewmodel.CameraViewModel
+import com.example.ui.viewmodel.CountdownPurpose
+import com.example.ui.viewmodel.ImportPoseState
 import java.io.File
 import kotlinx.coroutines.delay
 
@@ -146,6 +148,7 @@ fun CameraScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val savePoseState by viewModel.savePoseState.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -667,6 +670,7 @@ fun CameraScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    val isSavePoseCountdown = state.countdownPurpose == CountdownPurpose.SAVE_POSE
                     Text(
                         text = "$countdown",
                         fontSize = 68.sp,
@@ -675,7 +679,12 @@ fun CameraScreen(
                         lineHeight = 72.sp
                     )
                     Text(
-                        text = if (countdown <= 2) "Hold steady" else "Get ready",
+                        text = when {
+                            isSavePoseCountdown && countdown <= 2 -> "Hold your pose"
+                            isSavePoseCountdown -> "Save pose in"
+                            countdown <= 2 -> "Hold steady"
+                            else -> "Get ready"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = ringColor
                     )
@@ -962,7 +971,15 @@ fun CameraScreen(
             transform = state.overlayTransform,
             onUpdate = viewModel::updateOverlayTransform,
             onReset = viewModel::resetOverlayPosition,
-            onDismiss = { showOverlaySheet = false }
+            onDismiss = { showOverlaySheet = false },
+            canSavePose = state.modelStatus is ModelStatus.Ready &&
+                !state.isCapturing &&
+                state.activeCountdown == null &&
+                savePoseState is ImportPoseState.Idle,
+            onStartSavePoseCountdown = { seconds ->
+                showOverlaySheet = false
+                viewModel.startSavePoseCountdown(seconds)
+            }
         )
     }
     if (showPosePicker) {
@@ -985,6 +1002,16 @@ fun CameraScreen(
                 showTimerSheet = false
             },
             onDismiss = { showTimerSheet = false }
+        )
+    }
+    if (savePoseState !is ImportPoseState.Idle) {
+        CustomPoseImportDialog(
+            state = savePoseState,
+            onSave = viewModel::saveCapturedPose,
+            onDismiss = viewModel::dismissSavePoseState,
+            errorTitle = "Could Not Save Pose",
+            savedBody = "Your live pose guide is saved to My Custom Poses and selected on the camera.",
+            privacyNote = "Captured offline from your live camera preview. No photo is saved or uploaded."
         )
     }
 }

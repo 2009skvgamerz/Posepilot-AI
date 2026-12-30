@@ -15,9 +15,11 @@ import com.example.domain.coaching.AutoCaptureController
 import com.example.domain.coaching.CoachEngine
 import com.example.domain.coaching.GestureShutterDetector
 import com.example.domain.gallery.BestShotEvaluator
+import com.example.domain.matching.CameraPoseCapture
 import com.example.domain.matching.HumanPresenceTracker
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.PoseMatcher
+import com.example.domain.matching.PoseSnapshotResult
 import com.example.domain.model.AlignmentStage
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.AspectRatioOption
@@ -29,7 +31,9 @@ import com.example.domain.model.MultiPersonResult
 import com.example.domain.model.NormalizedRect
 import com.example.domain.model.OverlayStyle
 import com.example.domain.model.OverlayTransform
+import com.example.domain.model.PoseCategory
 import com.example.domain.model.PoseDefinition
+import com.example.domain.model.PoseFraming
 import com.example.domain.model.PoseLandmark
 import com.example.domain.model.PoseMatchResult
 import com.example.domain.photography.CompositionAnalyzer
@@ -45,6 +49,11 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 import androidx.compose.runtime.Immutable
+
+enum class CountdownPurpose {
+    CAPTURE_PHOTO,
+    SAVE_POSE
+}
 
 @Immutable
 data class CameraUiState(
@@ -63,6 +72,7 @@ data class CameraUiState(
     val timerSeconds: Int = 0,
     val activeCountdown: Int? = null,
     val countdownTotalSeconds: Int = 0,
+    val countdownPurpose: CountdownPurpose = CountdownPurpose.CAPTURE_PHOTO,
     val isCapturing: Boolean = false,
     val cameraReady: Boolean = false,
     val cameraBindError: String? = null,
@@ -138,6 +148,9 @@ class CameraViewModel(
 
     private val _liveState = MutableStateFlow(LivePoseUiState())
     val liveState: StateFlow<LivePoseUiState> = _liveState.asStateFlow()
+
+    private val _savePoseState = MutableStateFlow<ImportPoseState>(ImportPoseState.Idle)
+    val savePoseState: StateFlow<ImportPoseState> = _savePoseState.asStateFlow()
 
     @Volatile
     private var latestLuminance: Float = 128f
@@ -252,7 +265,13 @@ class CameraViewModel(
         countdownJob?.cancel()
         countdownJob = null
         countdownJobRunning = false
-        _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
+        _uiState.update {
+            it.copy(
+                activeCountdown = null,
+                countdownTotalSeconds = 0,
+                countdownPurpose = CountdownPurpose.CAPTURE_PHOTO
+            )
+        }
         container.poseDetectorEngine.stopThermalMonitoring()
         container.poseDetectorEngine.closeLive()
         container.voiceCoach.stop()
@@ -508,17 +527,18 @@ class CameraViewModel(
             container.voiceCoach.speak(spoken)
         }
 
+        val saveDialogOpen = _savePoseState.value !is ImportPoseState.Idle
         val autoTick = autoCaptureController.tick(
-            enabled = state.autoCaptureEnabled && ref != null && !state.isCapturing && !countdownJobRunning,
+            enabled = state.autoCaptureEnabled && ref != null && !state.isCapturing && !countdownJobRunning && !saveDialogOpen,
             captureReady = match.captureReady,
             stabilityDurationMs = (currentPrefs.autoStabilitySeconds * 1000f).toLong(),
             nowMs = nowMs
         )
 
         val gestureTick = gestureShutterDetector.tick(
-            enabled = state.gestureShutterEnabled && state.modelStatus is ModelStatus.Ready,
+            enabled = state.gestureShutterEnabled && state.modelStatus is ModelStatus.Ready && !saveDialogOpen,
             poseConflict = state.gestureDisabledByPose,
-            isBusy = state.isCapturing || countdownJobRunning,
+            isBusy = state.isCapturing || countdownJobRunning || saveDialogOpen,
             landmarks = primaryPose,
             nowMs = nowMs
         )
@@ -796,7 +816,13 @@ class CameraViewModel(
         countdownJob = null
         countdownJobRunning = false
         container.voiceCoach.stop()
-        _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
+        _uiState.update {
+            it.copy(
+                activeCountdown = null,
+                countdownTotalSeconds = 0,
+                countdownPurpose = CountdownPurpose.CAPTURE_PHOTO
+            )
+        }
         _liveState.update {
             it.copy(
                 autoCaptureProgress = 0f,
@@ -821,6 +847,7 @@ class CameraViewModel(
 
     fun triggerShutter() {
         if (_uiState.value.isCapturing || !_uiState.value.cameraReady || countdownJobRunning) return
+        if (_savePoseState.value !is ImportPoseState.Idle) return
         val now = System.currentTimeMillis()
         gestureShutterDetector.onCaptureTriggered(now)
         val timer = _uiState.value.timerSeconds
@@ -828,20 +855,100 @@ class CameraViewModel(
             autoCaptureController.onManualCapture(now)
             viewModelScope.launch { performCapture(triggeredByAuto = false) }
         } else {
-            runCountdownAndCapture(timer)
+            runCountdown(timer, CountdownPurpose.CAPTURE_PHOTO)
         }
+    }
+
+    fun startSavePoseCountdown(seconds: Int = CameraPoseCapture.DEFAULT_COUNTDOWN_SHORT_SEC) {
+        val state = _uiState.value
+        if (state.isCapturing || countdownJobRunning) return
+        if (state.modelStatus !is ModelStatus.Ready) {
+            _savePoseState.value = ImportPoseState.Error(
+                "Live pose detection is not ready yet. Wait for the AI model to load and try again."
+            )
+            return
+        }
+        if (_savePoseState.value !is ImportPoseState.Idle) return
+        autoCaptureController.cancel()
+        gestureShutterDetector.cancel()
+        val safeSec = seconds.coerceIn(1, 10)
+        runCountdown(safeSec, CountdownPurpose.SAVE_POSE)
+    }
+
+    fun snapshotCurrentPoseForSave() {
+        val live = _liveState.value
+        val state = _uiState.value
+        if (!live.hasValidPerson || live.liveLandmarks.size < 33) {
+            _savePoseState.value = ImportPoseState.Error(
+                "No clear person detected when the timer ended. Step into view showing at least your head and shoulders clearly and try again."
+            )
+            return
+        }
+        when (
+            val result = CameraPoseCapture.processSnapshot(
+                rawLandmarks = live.liveLandmarks,
+                imageWidth = live.liveImageWidth,
+                imageHeight = live.liveImageHeight,
+                isFrontCamera = state.useFrontCamera
+            )
+        ) {
+            is PoseSnapshotResult.Valid -> {
+                if (currentPrefs.captureSoundEnabled) {
+                    container.voiceCoach.playShutterSound()
+                }
+                _savePoseState.value = ImportPoseState.Preview(
+                    landmarks = result.landmarks,
+                    suggestedName = "Custom Pose",
+                    suggestedFraming = result.framing
+                )
+            }
+            is PoseSnapshotResult.Invalid -> {
+                _savePoseState.value = ImportPoseState.Error(result.message)
+            }
+        }
+    }
+
+    fun saveCapturedPose(
+        name: String,
+        category: PoseCategory,
+        framing: PoseFraming,
+        landmarks: List<PoseLandmark>
+    ) {
+        viewModelScope.launch {
+            val pose = CameraPoseCapture.buildCustomPose(
+                name = name,
+                category = category,
+                framing = framing,
+                landmarks = landmarks
+            )
+            container.poseRepository.saveCustomPose(pose)
+            selectPose(pose)
+            _savePoseState.value = ImportPoseState.Saved
+            _uiState.update { it.copy(successToast = "Saved \"${pose.name}\" to My Poses") }
+        }
+    }
+
+    fun dismissSavePoseState() {
+        _savePoseState.value = ImportPoseState.Idle
     }
 
     private fun triggerGestureShutter() {
         if (_uiState.value.isCapturing || !_uiState.value.cameraReady || countdownJobRunning) return
+        if (_savePoseState.value !is ImportPoseState.Idle) return
         val timer = _uiState.value.timerSeconds.takeIf { it > 0 } ?: 3
-        runCountdownAndCapture(timer)
+        runCountdown(timer, CountdownPurpose.CAPTURE_PHOTO)
     }
 
-    private fun runCountdownAndCapture(timer: Int) {
+    private fun runCountdown(timer: Int, purpose: CountdownPurpose) {
         countdownJob?.cancel()
         countdownJobRunning = true
-        _uiState.update { it.copy(countdownTotalSeconds = timer, activeCountdown = timer) }
+        _uiState.update {
+            it.copy(
+                countdownTotalSeconds = timer,
+                activeCountdown = timer,
+                countdownPurpose = purpose
+            )
+        }
         countdownJob = viewModelScope.launch {
             val thisJob = coroutineContext[Job]
             try {
@@ -859,11 +966,21 @@ class CameraViewModel(
                 if (!countdownJobRunning || !isActive) return@launch
                 countdownJobRunning = false
                 countdownJob = null
-                _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
-                val now = System.currentTimeMillis()
-                autoCaptureController.onManualCapture(now)
-                gestureShutterDetector.onCaptureTriggered(now)
-                performCapture(triggeredByAuto = false)
+                _uiState.update {
+                    it.copy(
+                        activeCountdown = null,
+                        countdownTotalSeconds = 0,
+                        countdownPurpose = CountdownPurpose.CAPTURE_PHOTO
+                    )
+                }
+                if (purpose == CountdownPurpose.SAVE_POSE) {
+                    snapshotCurrentPoseForSave()
+                } else {
+                    val now = System.currentTimeMillis()
+                    autoCaptureController.onManualCapture(now)
+                    gestureShutterDetector.onCaptureTriggered(now)
+                    performCapture(triggeredByAuto = false)
+                }
             } finally {
                 if (countdownJob === thisJob) {
                     countdownJob = null

@@ -46,7 +46,9 @@ fun OverlayControlsSheet(
     transform: OverlayTransform,
     onUpdate: ((OverlayTransform) -> OverlayTransform) -> Unit,
     onReset: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    canSavePose: Boolean = false,
+    onStartSavePoseCountdown: ((Int) -> Unit)? = null
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -127,6 +129,60 @@ fun OverlayControlsSheet(
                     onCheckedChange = { vis -> onUpdate { it.copy(visible = vis) } },
                     modifier = Modifier.testTag("overlay_visible_switch")
                 )
+            }
+
+            if (onStartSavePoseCountdown != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Save Live Pose",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = if (canSavePose) {
+                                "Start a countdown to get into frame, then preview, name, and save your stance to My Poses."
+                            } else {
+                                "Live pose detection must be ready before saving a pose from the camera."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onStartSavePoseCountdown(3) },
+                                enabled = canSavePose,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("overlay_save_pose_3s")
+                            ) {
+                                Text("Save Pose (3s)")
+                            }
+                            Button(
+                                onClick = { onStartSavePoseCountdown(5) },
+                                enabled = canSavePose,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("overlay_save_pose_5s")
+                            ) {
+                                Text("Save Pose (5s)")
+                            }
+                        }
+                    }
+                }
             }
 
             Text(
