@@ -48,6 +48,7 @@ class PreferencesStore(private val context: Context) {
         val AUTO_THRESHOLD = intPreferencesKey("auto_threshold")
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
         val ASPECT_RATIO = stringPreferencesKey("aspect_ratio")
+        val GESTURE_SHUTTER = booleanPreferencesKey("gesture_shutter_enabled")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.posePilotDataStore.data
@@ -76,7 +77,8 @@ class PreferencesStore(private val context: Context) {
             autoStabilitySeconds = (p[Keys.AUTO_STABILITY_SEC] ?: 1.6f).coerceIn(0.8f, 4.0f),
             autoThresholdPercent = (p[Keys.AUTO_THRESHOLD] ?: 82).coerceIn(65, 95),
             performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED),
-            aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3)
+            aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3),
+            gestureShutterEnabled = p[Keys.GESTURE_SHUTTER] ?: false
         )
     }
 
@@ -103,7 +105,8 @@ class PreferencesStore(private val context: Context) {
                 autoStabilitySeconds = p[Keys.AUTO_STABILITY_SEC] ?: 1.6f,
                 autoThresholdPercent = p[Keys.AUTO_THRESHOLD] ?: 82,
                 performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED),
-                aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3)
+                aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3),
+                gestureShutterEnabled = p[Keys.GESTURE_SHUTTER] ?: false
             )
             val next = transform(current)
             p[Keys.ONBOARDING_COMPLETED] = next.onboardingCompleted
@@ -127,6 +130,7 @@ class PreferencesStore(private val context: Context) {
             p[Keys.AUTO_THRESHOLD] = next.autoThresholdPercent
             p[Keys.PERFORMANCE_MODE] = next.performanceMode.name
             p[Keys.ASPECT_RATIO] = next.aspectRatio.name
+            p[Keys.GESTURE_SHUTTER] = next.gestureShutterEnabled
         }
     }
 

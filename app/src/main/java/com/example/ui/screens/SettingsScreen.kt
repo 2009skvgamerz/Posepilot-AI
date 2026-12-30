@@ -190,6 +190,14 @@ fun SettingsScreen(
                 SwitchRow("Automatic Photo Capture", prefs.autoCaptureEnabled) { v ->
                     onUpdatePrefs { it.copy(autoCaptureEnabled = v) }
                 }
+                SwitchRow("Hands-Free Hand Trigger", prefs.gestureShutterEnabled) { v ->
+                    onUpdatePrefs { it.copy(gestureShutterEnabled = v) }
+                }
+                Text(
+                    "Hold one wrist above eye level for 1.5s to start the timer. Automatically paused for raised-wrist poses.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text("Stability Hold: ${String.format("%.1fs", prefs.autoStabilitySeconds)}", style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = prefs.autoStabilitySeconds,

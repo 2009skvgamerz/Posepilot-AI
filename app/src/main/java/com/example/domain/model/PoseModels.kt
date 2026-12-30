@@ -249,7 +249,8 @@ data class AppPreferences(
     val autoStabilitySeconds: Float = 1.6f,
     val autoThresholdPercent: Int = 82,
     val performanceMode: PerformanceMode = PerformanceMode.BALANCED,
-    val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3
+    val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
+    val gestureShutterEnabled: Boolean = false
 )
 
 data class JointScore(

@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.BackHand
 import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
@@ -538,10 +541,10 @@ fun CameraScreen(
                 }
             }
 
-            // Status Row: Alignment / Model Unavailable / Thermal Warning
+            // Status Row: Alignment / Model Unavailable / Thermal Warning + Gesture Halo
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CameraLiveStatusBadge(
@@ -552,6 +555,15 @@ fun CameraScreen(
                     hasActivePose = state.activePose != null,
                     showAlignmentPercent = prefs.showAlignmentPercent
                 )
+                if (state.gestureShutterEnabled &&
+                    (state.mode == CameraMode.POSE_COACH || state.mode == CameraMode.SELF) &&
+                    state.modelStatus is ModelStatus.Ready
+                ) {
+                    GestureHoldHaloLayer(
+                        viewModel = viewModel,
+                        disabledByPose = state.gestureDisabledByPose
+                    )
+                }
             }
 
             if (state.mode == CameraMode.GROUP) {
@@ -811,8 +823,10 @@ fun CameraScreen(
                 state.activePose?.name?.substringBefore(" ") ?: "Pose"
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 QuickCameraToggle(
@@ -829,6 +843,16 @@ fun CameraScreen(
                     onClick = { viewModel.toggleGuidance() },
                     tag = "camera_guidance_toggle"
                 )
+                if (state.mode == CameraMode.POSE_COACH || state.mode == CameraMode.SELF) {
+                    QuickCameraToggle(
+                        icon = Icons.Rounded.BackHand,
+                        label = if (state.gestureDisabledByPose) "Hand Off" else "Hand",
+                        active = state.gestureShutterEnabled && !state.gestureDisabledByPose,
+                        muted = state.gestureDisabledByPose,
+                        onClick = { viewModel.toggleGestureShutter() },
+                        tag = "camera_gesture_toggle"
+                    )
+                }
                 QuickCameraToggle(
                     icon = Icons.Rounded.AutoMode,
                     label = "Auto",
@@ -1362,17 +1386,36 @@ private fun CameraTopIcon(
 }
 
 @Composable
+private fun GestureHoldHaloLayer(
+    viewModel: CameraViewModel,
+    disabledByPose: Boolean
+) {
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    GestureHoldHalo(
+        progress = if (disabledByPose) 0f else live.gestureHoldProgress,
+        isHolding = !disabledByPose && live.gestureHolding,
+        isCoolingDown = !disabledByPose && live.gestureCoolingDown,
+        disabledByPose = disabledByPose
+    )
+}
+
+@Composable
 private fun QuickCameraToggle(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     active: Boolean,
+    muted: Boolean = false,
     onClick: () -> Unit,
     tag: String
 ) {
+    val contentTint = if (muted) Color.White.copy(alpha = 0.45f) else Color.White
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-        else Color.Black.copy(alpha = 0.55f),
+        color = when {
+            muted -> Color.Black.copy(alpha = 0.42f)
+            active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+            else -> Color.Black.copy(alpha = 0.55f)
+        },
         modifier = Modifier
             .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
@@ -1383,11 +1426,11 @@ private fun QuickCameraToggle(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = label, tint = contentTint, modifier = Modifier.size(16.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = contentTint,
                 maxLines = 1
             )
         }

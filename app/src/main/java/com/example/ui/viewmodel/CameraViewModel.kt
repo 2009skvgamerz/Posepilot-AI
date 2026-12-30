@@ -13,6 +13,7 @@ import com.example.domain.camera.AspectRatioCropper
 import com.example.domain.camera.NormalizedCropRect
 import com.example.domain.coaching.AutoCaptureController
 import com.example.domain.coaching.CoachEngine
+import com.example.domain.coaching.GestureShutterDetector
 import com.example.domain.gallery.BestShotEvaluator
 import com.example.domain.matching.HumanPresenceTracker
 import com.example.domain.matching.HumanPresenceValidator
@@ -55,6 +56,8 @@ data class CameraUiState(
     val guidanceEnabled: Boolean = true,
     val voiceEnabled: Boolean = false,
     val autoCaptureEnabled: Boolean = false,
+    val gestureShutterEnabled: Boolean = false,
+    val gestureDisabledByPose: Boolean = false,
     val timerSeconds: Int = 0,
     val activeCountdown: Int? = null,
     val countdownTotalSeconds: Int = 0,
@@ -111,7 +114,10 @@ data class LivePoseUiState(
         )
     ),
     val autoCaptureProgress: Float = 0f,
-    val autoCaptureArmed: Boolean = false
+    val autoCaptureArmed: Boolean = false,
+    val gestureHoldProgress: Float = 0f,
+    val gestureHolding: Boolean = false,
+    val gestureCoolingDown: Boolean = false
 )
 
 class CameraViewModel(
@@ -123,6 +129,7 @@ class CameraViewModel(
     private val poseMatcher = PoseMatcher()
     private val coachEngine = CoachEngine()
     private val autoCaptureController = AutoCaptureController()
+    private val gestureShutterDetector = GestureShutterDetector()
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -183,19 +190,22 @@ class CameraViewModel(
         if (!hasAppliedInitialPrefs) {
             hasAppliedInitialPrefs = true
             _uiState.update { state ->
+                val resolvedPose = preselectedPose ?: state.activePose
                 state.copy(
                     useFrontCamera = prefs.defaultUseFrontCamera,
                     showGrid = prefs.gridVisible,
                     guidanceEnabled = prefs.guidanceEnabled,
                     voiceEnabled = prefs.voiceEnabled,
                     autoCaptureEnabled = prefs.autoCaptureEnabled,
+                    gestureShutterEnabled = prefs.gestureShutterEnabled,
+                    gestureDisabledByPose = GestureShutterDetector.isRaisedWristPose(resolvedPose?.landmarks),
                     timerSeconds = prefs.defaultTimerSeconds,
                     aspectRatio = prefs.aspectRatio,
                     overlayTransform = state.overlayTransform.copy(
                         style = prefs.overlayStyle,
                         opacity = prefs.overlayOpacity
                     ),
-                    activePose = preselectedPose ?: state.activePose
+                    activePose = resolvedPose
                 )
             }
             latestCropRect = currentFrameCropRect()
@@ -337,6 +347,7 @@ class CameraViewModel(
             }
             poseMatcher.resetSmoothing()
             autoCaptureController.reset()
+            gestureShutterDetector.reset()
             val hint = HumanPresenceValidator.noPersonHint(
                 lowLight = lowLight,
                 mode = state.mode,
@@ -384,7 +395,10 @@ class CameraViewModel(
                         )
                     ),
                     autoCaptureProgress = 0f,
-                    autoCaptureArmed = false
+                    autoCaptureArmed = false,
+                    gestureHoldProgress = 0f,
+                    gestureHolding = false,
+                    gestureCoolingDown = false
                 )
             }
             return
@@ -494,6 +508,14 @@ class CameraViewModel(
             nowMs = nowMs
         )
 
+        val gestureTick = gestureShutterDetector.tick(
+            enabled = state.gestureShutterEnabled && state.modelStatus is ModelStatus.Ready,
+            poseConflict = state.gestureDisabledByPose,
+            isBusy = state.isCapturing || countdownJobRunning,
+            landmarks = primaryPose,
+            nowMs = nowMs
+        )
+
         latestFramingCompleteness = if (ref == null) {
             0.85f
         } else {
@@ -518,12 +540,18 @@ class CameraViewModel(
                 warningJointIndices = warningJoints,
                 coachInstruction = coach.instruction,
                 autoCaptureProgress = autoTick.progress,
-                autoCaptureArmed = autoTick.isArmed
+                autoCaptureArmed = autoTick.isArmed,
+                gestureHoldProgress = gestureTick.progress,
+                gestureHolding = gestureTick.isHolding,
+                gestureCoolingDown = gestureTick.isCoolingDown
             )
         }
 
         if (autoTick.shouldCapture) {
+            gestureShutterDetector.onCaptureTriggered(nowMs)
             viewModelScope.launch { performCapture(triggeredByAuto = true) }
+        } else if (gestureTick.shouldTrigger) {
+            viewModelScope.launch { triggerGestureShutter() }
         }
     }
 
@@ -532,6 +560,7 @@ class CameraViewModel(
         poseMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
+        gestureShutterDetector.reset()
         val state = _uiState.value
         val lowLight = latestLuminance < 58f
         val expected = state.activePose?.expectedPeople?.coerceAtLeast(2) ?: 2
@@ -577,7 +606,10 @@ class CameraViewModel(
                     )
                 ),
                 autoCaptureProgress = 0f,
-                autoCaptureArmed = false
+                autoCaptureArmed = false,
+                gestureHoldProgress = 0f,
+                gestureHolding = false,
+                gestureCoolingDown = false
             )
         }
     }
@@ -586,20 +618,28 @@ class CameraViewModel(
         poseMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
+        gestureShutterDetector.reset()
+        val poseHasRaisedWrist = GestureShutterDetector.isRaisedWristPose(pose?.landmarks)
         _uiState.update { state ->
             val nextExpected = if (pose != null && pose.expectedPeople >= 2) {
                 pose.expectedPeople.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
             } else {
                 state.groupExpectedCount
             }
-            state.copy(activePose = pose, groupExpectedCount = nextExpected)
+            state.copy(
+                activePose = pose,
+                groupExpectedCount = nextExpected,
+                gestureDisabledByPose = poseHasRaisedWrist
+            )
         }
         _liveState.update {
             it.copy(
                 matchResult = PoseMatchResult(),
                 warningJointIndices = emptySet(),
                 autoCaptureProgress = 0f,
-                autoCaptureArmed = false
+                autoCaptureArmed = false,
+                gestureHoldProgress = 0f,
+                gestureHolding = false
             )
         }
         if (pose != null) {
@@ -712,14 +752,49 @@ class CameraViewModel(
         _uiState.update { it.copy(autoCaptureEnabled = !it.autoCaptureEnabled) }
         _liveState.update { it.copy(autoCaptureProgress = 0f, autoCaptureArmed = false) }
     }
+    fun toggleGestureShutter() {
+        val state = _uiState.value
+        if (state.gestureDisabledByPose && !state.gestureShutterEnabled) {
+            _uiState.update {
+                it.copy(successToast = "Hand trigger is paused for raised-wrist poses — use the timer.")
+            }
+            return
+        }
+        val next = !state.gestureShutterEnabled
+        gestureShutterDetector.reset()
+        _uiState.update {
+            it.copy(
+                gestureShutterEnabled = next,
+                successToast = if (next && it.gestureDisabledByPose) {
+                    "Hand trigger on (paused for this raised-wrist pose)"
+                } else {
+                    it.successToast
+                }
+            )
+        }
+        _liveState.update {
+            it.copy(gestureHoldProgress = 0f, gestureHolding = false, gestureCoolingDown = false)
+        }
+        viewModelScope.launch {
+            container.preferencesStore.update { it.copy(gestureShutterEnabled = next) }
+        }
+    }
     fun toggleBurst() { _uiState.update { it.copy(burstEnabled = !it.burstEnabled) } }
     fun setTimerSeconds(sec: Int) { _uiState.update { it.copy(timerSeconds = sec.coerceIn(0, 30)) } }
 
     fun cancelAutoOrTimer() {
         autoCaptureController.cancel()
+        gestureShutterDetector.cancel()
         countdownJobRunning = false
         _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
-        _liveState.update { it.copy(autoCaptureProgress = 0f, autoCaptureArmed = false) }
+        _liveState.update {
+            it.copy(
+                autoCaptureProgress = 0f,
+                autoCaptureArmed = false,
+                gestureHoldProgress = 0f,
+                gestureHolding = false
+            )
+        }
     }
 
     fun updateOverlayTransform(transform: (OverlayTransform) -> OverlayTransform) {
@@ -736,30 +811,44 @@ class CameraViewModel(
 
     fun triggerShutter() {
         if (_uiState.value.isCapturing || !_uiState.value.cameraReady || countdownJobRunning) return
+        val now = System.currentTimeMillis()
+        gestureShutterDetector.onCaptureTriggered(now)
         val timer = _uiState.value.timerSeconds
         if (timer <= 0) {
-            autoCaptureController.onManualCapture(System.currentTimeMillis())
+            autoCaptureController.onManualCapture(now)
             viewModelScope.launch { performCapture(triggeredByAuto = false) }
         } else {
-            countdownJobRunning = true
-            _uiState.update { it.copy(countdownTotalSeconds = timer, activeCountdown = timer) }
-            viewModelScope.launch {
-                for (sec in timer downTo 1) {
-                    if (!countdownJobRunning) return@launch
-                    _uiState.update { it.copy(activeCountdown = sec) }
-                    if (currentPrefs.captureSoundEnabled) {
-                        container.voiceCoach.playCountdownTick(finalTick = sec == 1)
-                    }
-                    if (_uiState.value.voiceEnabled && sec <= 3) {
-                        container.voiceCoach.speak("$sec", flush = true)
-                    }
-                    delay(1000L)
+            runCountdownAndCapture(timer)
+        }
+    }
+
+    private fun triggerGestureShutter() {
+        if (_uiState.value.isCapturing || !_uiState.value.cameraReady || countdownJobRunning) return
+        val timer = _uiState.value.timerSeconds.takeIf { it > 0 } ?: 3
+        runCountdownAndCapture(timer)
+    }
+
+    private fun runCountdownAndCapture(timer: Int) {
+        countdownJobRunning = true
+        _uiState.update { it.copy(countdownTotalSeconds = timer, activeCountdown = timer) }
+        viewModelScope.launch {
+            for (sec in timer downTo 1) {
+                if (!countdownJobRunning) return@launch
+                _uiState.update { it.copy(activeCountdown = sec) }
+                if (currentPrefs.captureSoundEnabled) {
+                    container.voiceCoach.playCountdownTick(finalTick = sec == 1)
                 }
-                countdownJobRunning = false
-                _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
-                autoCaptureController.onManualCapture(System.currentTimeMillis())
-                performCapture(triggeredByAuto = false)
+                if (_uiState.value.voiceEnabled && sec <= 3) {
+                    container.voiceCoach.speak("$sec", flush = true)
+                }
+                delay(1000L)
             }
+            countdownJobRunning = false
+            _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
+            val now = System.currentTimeMillis()
+            autoCaptureController.onManualCapture(now)
+            gestureShutterDetector.onCaptureTriggered(now)
+            performCapture(triggeredByAuto = false)
         }
     }
 

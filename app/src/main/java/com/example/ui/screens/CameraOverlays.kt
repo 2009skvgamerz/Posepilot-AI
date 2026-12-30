@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BackHand
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
@@ -481,6 +482,62 @@ fun QuickPoseCarousel(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Compact circular progress halo rendered beside the camera status pill while
+ * the user holds a wrist above eye level to trigger the hands-free countdown.
+ */
+@Composable
+fun GestureHoldHalo(
+    progress: Float,
+    isHolding: Boolean,
+    isCoolingDown: Boolean,
+    disabledByPose: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activeColor = when {
+        disabledByPose -> Color.White.copy(alpha = 0.4f)
+        isHolding -> AlignmentReady
+        isCoolingDown -> AlignmentAlmost
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.65f),
+        modifier = modifier
+            .size(32.dp)
+            .testTag("camera_gesture_halo")
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.2f),
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+                if (progress > 0f) {
+                    drawArc(
+                        color = activeColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress.coerceIn(0f, 1f),
+                        useCenter = false,
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.BackHand,
+                contentDescription = when {
+                    disabledByPose -> "Hand trigger paused for raised-wrist pose"
+                    isHolding -> "Hold hand steady to capture"
+                    isCoolingDown -> "Hand trigger cooling down"
+                    else -> "Hand trigger ready"
+                },
+                tint = activeColor,
+                modifier = Modifier.size(14.dp)
+            )
         }
     }
 }
