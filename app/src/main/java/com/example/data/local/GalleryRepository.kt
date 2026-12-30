@@ -382,12 +382,38 @@ class GalleryRepository(
         }.getOrNull()
     }
 
+    suspend fun markBurstBest(burstGroupId: String, photoId: Long) = withContext(Dispatchers.IO) {
+        if (burstGroupId.isBlank()) return@withContext
+        photoDao.markBurstBest(burstGroupId, photoId)
+    }
+
     suspend fun deletePhotos(ids: List<Long>) = withContext(Dispatchers.IO) {
         val items = photoDao.getPhotosByIds(ids)
+        val affectedGroups = items.mapNotNull { it.burstGroupId?.takeIf(String::isNotBlank) }.toSet()
         items.forEach { entity ->
             runCatching { File(entity.filePath).delete() }
         }
         photoDao.deletePhotosByIds(ids)
+
+        // Keep burst best state consistent: clear orphan badge if 1 left, or promote best remaining if deleted.
+        for (groupId in affectedGroups) {
+            val remaining = photoDao.getPhotosByBurstGroupId(groupId)
+            when {
+                remaining.size == 1 -> photoDao.clearBurstBestForGroup(groupId)
+                remaining.size >= 2 && remaining.none { it.isBurstBest } -> {
+                    val metrics = remaining.map { entity ->
+                        val s = entity.sharpnessScore ?: 0f
+                        val e = entity.exposureScore ?: 0f
+                        val f = entity.framingScore ?: 80f
+                        BestShotMetrics(s, e, f, s * 0.45f + e * 0.30f + f * 0.25f)
+                    }
+                    val bestIdx = BestShotEvaluator.pickBestIndex(metrics)
+                    if (bestIdx in remaining.indices) {
+                        photoDao.markBurstBest(groupId, remaining[bestIdx].id)
+                    }
+                }
+            }
+        }
     }
 
     suspend fun exportToDeviceGallery(photo: CapturedPhoto): Result<Uri> = withContext(Dispatchers.IO) {

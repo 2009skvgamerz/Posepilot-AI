@@ -40,6 +40,13 @@ class GalleryViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun markBurstBest(burstGroupId: String, photoId: Long) {
+        viewModelScope.launch {
+            container.galleryRepository.markBurstBest(burstGroupId, photoId)
+            _statusMessage.value = "Marked as best shot."
+        }
+    }
+
     fun exportPhoto(photo: CapturedPhoto) {
         viewModelScope.launch {
             container.galleryRepository.exportToDeviceGallery(photo)

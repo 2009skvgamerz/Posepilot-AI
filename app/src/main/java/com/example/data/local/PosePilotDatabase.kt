@@ -8,6 +8,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "custom_poses")
@@ -92,6 +93,23 @@ interface PhotoDao {
 
     @Query("SELECT * FROM captured_photos WHERE id IN (:ids)")
     suspend fun getPhotosByIds(ids: List<Long>): List<CapturedPhotoEntity>
+
+    @Query("SELECT * FROM captured_photos WHERE burstGroupId = :burstGroupId ORDER BY timestampMs ASC, id ASC")
+    suspend fun getPhotosByBurstGroupId(burstGroupId: String): List<CapturedPhotoEntity>
+
+    @Query("UPDATE captured_photos SET isBurstBest = 0 WHERE burstGroupId = :burstGroupId")
+    suspend fun clearBurstBestForGroup(burstGroupId: String)
+
+    @Query("UPDATE captured_photos SET isBurstBest = 1 WHERE id = :photoId AND burstGroupId = :burstGroupId")
+    suspend fun setBurstBestPhoto(burstGroupId: String, photoId: Long): Int
+
+    @Transaction
+    suspend fun markBurstBest(burstGroupId: String, photoId: Long) {
+        val belongsToGroup = getPhotosByBurstGroupId(burstGroupId).any { it.id == photoId }
+        if (!belongsToGroup) return
+        clearBurstBestForGroup(burstGroupId)
+        setBurstBestPhoto(burstGroupId, photoId)
+    }
 
     @Query("DELETE FROM captured_photos")
     suspend fun deleteAll()

@@ -25,6 +25,12 @@
     <string name="start_live_practice">Start Live Practice</string>
     <string name="delete_confirm_title">Delete Photo?</string>
     <string name="delete_confirm_body">This removes the selected photo(s) from PosePilot local storage. Exported copies in your system gallery are untouched.</string>
+    <string name="delete_others_title">Delete Other Shots?</string>
+    <string name="delete_others_body">This removes the %1$d other frame(s) in this burst from PosePilot local storage, keeping the currently selected shot.</string>
+    <string name="burst_mark_best">Mark Best</string>
+    <string name="burst_best_shot">Best Shot</string>
+    <string name="burst_delete_others">Delete Others</string>
+    <string name="compare_pose">Compare</string>
     <string name="cancel">Cancel</string>
     <string name="delete">Delete</string>
 </resources>

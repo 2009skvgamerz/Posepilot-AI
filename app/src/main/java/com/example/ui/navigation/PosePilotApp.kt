@@ -373,11 +373,13 @@ fun PosePilotApp(
 
                             GalleryScreen(
                                 photos = photos,
+                                allPoses = allPoses,
                                 selectedIds = selected,
                                 statusMessage = status,
                                 onToggleSelect = galleryViewModel::toggleSelection,
                                 onClearSelection = galleryViewModel::clearSelection,
                                 onDeletePhotos = galleryViewModel::deletePhotos,
+                                onMarkBurstBest = galleryViewModel::markBurstBest,
                                 onExportPhoto = galleryViewModel::exportPhoto,
                                 onCreateShareIntent = galleryViewModel::createShareIntent,
                                 onOpenCamera = { navigateTab(Routes.CAMERA) },
