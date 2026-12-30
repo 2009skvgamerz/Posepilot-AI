@@ -34,11 +34,13 @@ import com.example.domain.model.PoseLandmark
 import com.example.domain.model.PoseMatchResult
 import com.example.domain.photography.CompositionAnalyzer
 import com.example.domain.photography.GroupFramingEvaluator
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -157,6 +159,7 @@ class CameraViewModel(
 
     private var hasAppliedInitialPrefs = false
     private var countdownJobRunning = false
+    private var countdownJob: Job? = null
 
     fun currentFrameCropRect(frameWidth: Int = 0, frameHeight: Int = 0): NormalizedCropRect {
         val state = _uiState.value
@@ -246,6 +249,10 @@ class CameraViewModel(
 
     fun stopAiPipeline() {
         isAiActive = false
+        countdownJob?.cancel()
+        countdownJob = null
+        countdownJobRunning = false
+        _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
         container.poseDetectorEngine.stopThermalMonitoring()
         container.poseDetectorEngine.closeLive()
         container.voiceCoach.stop()
@@ -785,7 +792,10 @@ class CameraViewModel(
     fun cancelAutoOrTimer() {
         autoCaptureController.cancel()
         gestureShutterDetector.cancel()
+        countdownJob?.cancel()
+        countdownJob = null
         countdownJobRunning = false
+        container.voiceCoach.stop()
         _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
         _liveState.update {
             it.copy(
@@ -829,26 +839,37 @@ class CameraViewModel(
     }
 
     private fun runCountdownAndCapture(timer: Int) {
+        countdownJob?.cancel()
         countdownJobRunning = true
         _uiState.update { it.copy(countdownTotalSeconds = timer, activeCountdown = timer) }
-        viewModelScope.launch {
-            for (sec in timer downTo 1) {
-                if (!countdownJobRunning) return@launch
-                _uiState.update { it.copy(activeCountdown = sec) }
-                if (currentPrefs.captureSoundEnabled) {
-                    container.voiceCoach.playCountdownTick(finalTick = sec == 1)
+        countdownJob = viewModelScope.launch {
+            val thisJob = coroutineContext[Job]
+            try {
+                for (sec in timer downTo 1) {
+                    if (!countdownJobRunning || !isActive) return@launch
+                    _uiState.update { it.copy(activeCountdown = sec) }
+                    if (currentPrefs.captureSoundEnabled) {
+                        container.voiceCoach.playCountdownTick(finalTick = sec == 1)
+                    }
+                    if (_uiState.value.voiceEnabled && sec <= 3) {
+                        container.voiceCoach.speak("$sec", flush = true)
+                    }
+                    delay(1000L)
                 }
-                if (_uiState.value.voiceEnabled && sec <= 3) {
-                    container.voiceCoach.speak("$sec", flush = true)
+                if (!countdownJobRunning || !isActive) return@launch
+                countdownJobRunning = false
+                countdownJob = null
+                _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
+                val now = System.currentTimeMillis()
+                autoCaptureController.onManualCapture(now)
+                gestureShutterDetector.onCaptureTriggered(now)
+                performCapture(triggeredByAuto = false)
+            } finally {
+                if (countdownJob === thisJob) {
+                    countdownJob = null
+                    countdownJobRunning = false
                 }
-                delay(1000L)
             }
-            countdownJobRunning = false
-            _uiState.update { it.copy(activeCountdown = null, countdownTotalSeconds = 0) }
-            val now = System.currentTimeMillis()
-            autoCaptureController.onManualCapture(now)
-            gestureShutterDetector.onCaptureTriggered(now)
-            performCapture(triggeredByAuto = false)
         }
     }
 

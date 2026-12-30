@@ -644,12 +644,17 @@ fun CameraScreen(
             val progress = countdown.toFloat() / total.toFloat()
             val ringColor = if (countdown <= 2) AlignmentReady else MaterialTheme.colorScheme.primary
             Box(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(196.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "Cancel countdown") { viewModel.cancelAutoOrTimer() }
+                    .testTag("camera_countdown_cancel"),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.56f),
+                    color = Color.Black.copy(alpha = 0.62f),
                     modifier = Modifier.size(188.dp)
                 ) {}
                 ReadinessRing(
@@ -658,32 +663,45 @@ fun CameraScreen(
                     strokeWidth = 10.dp,
                     modifier = Modifier.size(184.dp)
                 )
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = "$countdown",
-                        fontSize = 72.sp,
+                        fontSize = 68.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = Color.White,
+                        lineHeight = 72.sp
                     )
                     Text(
                         text = if (countdown <= 2) "Hold steady" else "Get ready",
                         style = MaterialTheme.typography.labelLarge,
                         color = ringColor
                     )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { viewModel.cancelAutoOrTimer() }
-                            .padding(horizontal = 16.dp)
-                            .testTag("camera_countdown_cancel")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AlignmentWarning.copy(alpha = 0.9f)
                     ) {
-                        Text(
-                            text = "Tap to cancel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.9f)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel countdown",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -1241,8 +1259,9 @@ private fun ShutterButtonWithLiveBorder(
     onTrigger: () -> Unit
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    val enabled = !isCapturing && isCameraReady
+    val enabled = hasActiveCountdown || (!isCapturing && isCameraReady)
     val shutterBorder = when {
+        hasActiveCountdown -> AlignmentWarning
         !isCameraReady -> Color.White.copy(alpha = 0.4f)
         live.hasValidPerson && live.matchResult.captureReady -> AlignmentReady
         else -> Color.White
@@ -1257,17 +1276,30 @@ private fun ShutterButtonWithLiveBorder(
             .clip(CircleShape)
             .background(
                 when {
+                    hasActiveCountdown -> AlignmentWarning
                     isCapturing -> MaterialTheme.colorScheme.primary
                     !isCameraReady -> Color.White.copy(alpha = 0.35f)
                     else -> Color.White
                 }
             )
-            .clickable(enabled = enabled) {
+            .clickable(
+                enabled = enabled,
+                onClickLabel = if (hasActiveCountdown) "Cancel countdown" else "Capture photo"
+            ) {
                 if (hasActiveCountdown) onCancel()
                 else onTrigger()
             }
             .testTag("camera_shutter_button")
-    ) {}
+    ) {
+        if (hasActiveCountdown) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Cancel countdown",
+                tint = Color.White,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+    }
 }
 
 @Composable
