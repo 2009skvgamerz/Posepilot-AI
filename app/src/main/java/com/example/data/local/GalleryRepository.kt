@@ -74,7 +74,8 @@ object PhotoStorageGuards {
 
 class GalleryRepository(
     private val context: Context,
-    private val photoDao: PhotoDao
+    private val photoDao: PhotoDao,
+    private val shotListDao: ShotListDao? = null
 ) {
     private val photosDir: File
         get() = File(context.filesDir, "photos").apply { mkdirs() }
@@ -394,6 +395,7 @@ class GalleryRepository(
             runCatching { File(entity.filePath).delete() }
         }
         photoDao.deletePhotosByIds(ids)
+        shotListDao?.clearPhotoLinks(ids)
 
         // Keep burst best state consistent: clear orphan badge if 1 left, or promote best remaining if deleted.
         for (groupId in affectedGroups) {

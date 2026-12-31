@@ -36,13 +36,17 @@ import com.example.domain.model.PoseDefinition
 import com.example.domain.model.PoseFraming
 import com.example.domain.model.PoseLandmark
 import com.example.domain.model.PoseMatchResult
+import com.example.domain.model.ShotList
 import com.example.domain.photography.CompositionAnalyzer
 import com.example.domain.photography.GroupFramingEvaluator
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -152,6 +156,17 @@ class CameraViewModel(
     private val _savePoseState = MutableStateFlow<ImportPoseState>(ImportPoseState.Idle)
     val savePoseState: StateFlow<ImportPoseState> = _savePoseState.asStateFlow()
 
+    private val _activeShotListId = MutableStateFlow<String?>(null)
+    val activeShotList: StateFlow<ShotList?> = combine(
+        _activeShotListId,
+        container.shotListRepository.shotListsFlow
+    ) { id, lists ->
+        id?.let { target -> lists.firstOrNull { it.id == target } }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    @Volatile
+    private var knownPosesById: Map<String, PoseDefinition> = emptyMap()
+
     @Volatile
     private var latestLuminance: Float = 128f
 
@@ -233,6 +248,51 @@ class CameraViewModel(
             rate = prefs.speechRate,
             volume = prefs.speechVolume
         )
+    }
+
+    fun updateAvailablePoses(allPoses: List<PoseDefinition>) {
+        if (allPoses.isNotEmpty()) {
+            knownPosesById = allPoses.associateBy { it.id }
+        }
+    }
+
+    fun setActiveShotList(shotListId: String?, allPoses: List<PoseDefinition>) {
+        if (allPoses.isNotEmpty()) {
+            knownPosesById = allPoses.associateBy { it.id }
+        }
+        if (shotListId.isNullOrBlank()) {
+            _activeShotListId.value = null
+            return
+        }
+        val alreadyActive = _activeShotListId.value == shotListId
+        _activeShotListId.value = shotListId
+        viewModelScope.launch {
+            val list = container.shotListRepository.getShotList(shotListId)
+            if (list == null) {
+                _activeShotListId.value = null
+                _uiState.update { it.copy(successToast = "Shot list no longer exists.") }
+                return@launch
+            }
+            val availableIds = knownPosesById.keys
+            val validItems = list.availableItems(availableIds)
+            if (validItems.isEmpty()) {
+                _activeShotListId.value = null
+                _uiState.update {
+                    it.copy(successToast = "All poses in \"${list.title}\" were removed.")
+                }
+                return@launch
+            }
+            val currentPoseId = _uiState.value.activePose?.id
+            val currentStillInList = currentPoseId != null && validItems.any { it.poseId == currentPoseId }
+            if (!alreadyActive || !currentStillInList) {
+                val targetItem = list.nextPendingItem(availableIds) ?: validItems.first()
+                knownPosesById[targetItem.poseId]?.let { selectPose(it) }
+            }
+        }
+    }
+
+    fun clearActiveShotList() {
+        _activeShotListId.value = null
     }
 
     fun startAiPipeline(maxPoses: Int = if (_uiState.value.mode == CameraMode.GROUP) 4 else 1) {
@@ -1041,6 +1101,7 @@ class CameraViewModel(
             } else -1
 
             var lastPath: String? = null
+            val savedIds = mutableListOf<Long>()
             capturedEntries.forEachIndexed { idx, (file, metrics, align) ->
                 val saved = container.galleryRepository.recordCapturedPhoto(
                     file = file,
@@ -1053,7 +1114,46 @@ class CameraViewModel(
                     isBurstBest = idx == bestIdx,
                     burstGroupId = burstGroupId
                 )
+                savedIds += saved.id
                 lastPath = saved.filePath
+            }
+
+            val linkedPhotoId = if (bestIdx in savedIds.indices) {
+                savedIds[bestIdx]
+            } else {
+                savedIds.lastOrNull()
+            }
+
+            var toastText = if (burstCount > 1) "Saved 3-shot burst (best frame flagged)" else "Photo saved privately"
+            val activeListId = _activeShotListId.value
+            val capturedPose = state.activePose
+            if (activeListId != null && capturedPose != null) {
+                val freshList = container.shotListRepository.getShotList(activeListId)
+                val targetItem = freshList?.items?.firstOrNull { it.poseId == capturedPose.id && !it.completed }
+                    ?: freshList?.items?.firstOrNull { it.poseId == capturedPose.id }
+                if (freshList != null && targetItem != null) {
+                    container.shotListRepository.setItemCompleted(
+                        itemId = targetItem.id,
+                        completed = true,
+                        capturedPhotoId = linkedPhotoId
+                    )
+                    val updatedList = container.shotListRepository.getShotList(activeListId)
+                    if (updatedList != null) {
+                        val nextItem = updatedList.nextPendingItem(
+                            availablePoseIds = knownPosesById.keys,
+                            afterItemId = targetItem.id
+                        )
+                        val nextPose = nextItem?.let { knownPosesById[it.poseId] }
+                        toastText = if (updatedList.isComplete) {
+                            "Shoot complete! (${updatedList.completedCount}/${updatedList.totalCount})"
+                        } else {
+                            "Checked off ${capturedPose.name} (${updatedList.completedCount}/${updatedList.totalCount})"
+                        }
+                        if (nextPose != null && nextPose.id != capturedPose.id) {
+                            selectPose(nextPose)
+                        }
+                    }
+                }
             }
 
             if (state.voiceEnabled) {
@@ -1064,7 +1164,7 @@ class CameraViewModel(
                 it.copy(
                     isCapturing = false,
                     lastCapturedPath = lastPath,
-                    successToast = if (burstCount > 1) "Saved 3-shot burst (best frame flagged)" else "Photo saved privately"
+                    successToast = toastText
                 )
             }
         } catch (e: Throwable) {

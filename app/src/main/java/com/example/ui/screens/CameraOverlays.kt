@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,17 +24,23 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BackHand
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -385,7 +392,8 @@ fun QuickPoseCarousel(
     selectedPoseId: String?,
     overlayStyle: OverlayStyle,
     onSelectPose: (PoseDefinition?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    completedPoseIds: Set<String> = emptySet()
 ) {
     LazyRow(
         modifier = modifier.fillMaxWidth(),
@@ -441,13 +449,22 @@ fun QuickPoseCarousel(
 
         items(poses, key = { it.id }) { pose ->
             val selected = pose.id == selectedPoseId
+            val completed = pose.id in completedPoseIds
             val shortName = remember(pose.id) { pose.name.substringBefore(" ") }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.58f),
+                color = when {
+                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                    completed -> AlignmentReady.copy(alpha = 0.16f)
+                    else -> Color.Black.copy(alpha = 0.58f)
+                },
                 border = BorderStroke(
                     width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
+                    color = when {
+                        selected -> MaterialTheme.colorScheme.primary
+                        completed -> AlignmentReady.copy(alpha = 0.7f)
+                        else -> Color.White.copy(alpha = 0.16f)
+                    }
                 ),
                 modifier = Modifier
                     .width(56.dp)
@@ -455,32 +472,115 @@ fun QuickPoseCarousel(
                     .clickable { onSelectPose(pose) }
                     .testTag("quick_pose_${pose.id}")
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    PoseFigureCanvas(
-                        landmarks = pose.landmarks,
-                        style = overlayStyle,
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
-                        secondaryColor = Color.White,
-                        paddingFraction = 0.04f,
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                    Text(
-                        text = shortName,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        PoseFigureCanvas(
+                            landmarks = pose.landmarks,
+                            style = overlayStyle,
+                            color = when {
+                                selected -> MaterialTheme.colorScheme.primary
+                                completed -> AlignmentReady
+                                else -> Color.White.copy(alpha = 0.85f)
+                            },
+                            secondaryColor = Color.White,
+                            paddingFraction = 0.04f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                        Text(
+                            text = shortName,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (completed) {
+                        Surface(
+                            shape = CircleShape,
+                            color = AlignmentReady,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(3.dp)
+                                .size(15.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Captured",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact dark studio progress pill displayed in Camera while shooting a Shot List.
+ */
+@Composable
+fun ShotListProgressPill(
+    title: String,
+    completed: Int,
+    total: Int,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isComplete = total > 0 && completed >= total
+    val accent = if (isComplete) AlignmentReady else MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.75f)),
+        modifier = modifier.testTag("camera_shoot_progress_pill")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp)
+        ) {
+            Icon(
+                imageVector = if (isComplete) Icons.Rounded.Check else Icons.Rounded.Checklist,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "$title • $completed / $total",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isComplete) AlignmentReady else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 190.dp)
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
+                    .clickable(onClickLabel = "Exit shoot mode", onClick = onExit)
+                    .testTag("camera_shoot_exit_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Exit shoot mode",
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

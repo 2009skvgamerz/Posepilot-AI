@@ -141,7 +141,8 @@ fun CameraScreen(
     prefs: AppPreferences,
     preselectedPose: PoseDefinition?,
     onBack: () -> Unit,
-    onOpenGallery: () -> Unit
+    onOpenGallery: () -> Unit,
+    shotListId: String? = null
 ) {
     BackHandler(onBack = onBack)
 
@@ -149,6 +150,7 @@ fun CameraScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savePoseState by viewModel.savePoseState.collectAsStateWithLifecycle()
+    val activeShotList by viewModel.activeShotList.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -188,6 +190,16 @@ fun CameraScreen(
 
     LaunchedEffect(prefs, preselectedPose?.id) {
         viewModel.applyInitialPreferences(prefs, preselectedPose)
+    }
+
+    LaunchedEffect(allPoses) {
+        viewModel.updateAvailablePoses(allPoses)
+    }
+
+    LaunchedEffect(shotListId, allPoses.size) {
+        if (shotListId == null || allPoses.isNotEmpty()) {
+            viewModel.setActiveShotList(shotListId, allPoses)
+        }
     }
 
     LaunchedEffect(state.successToast) {
@@ -569,6 +581,16 @@ fun CameraScreen(
                 }
             }
 
+            activeShotList?.let { shoot ->
+                ShotListProgressPill(
+                    title = shoot.title,
+                    completed = shoot.completedCount,
+                    total = shoot.totalCount,
+                    onExit = viewModel::clearActiveShotList,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+
             if (state.mode == CameraMode.GROUP) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -835,13 +857,27 @@ fun CameraScreen(
                 CoachingCueBanner(viewModel = viewModel, mode = state.mode)
             }
 
-            // Quick Pose Carousel — switches guide instantly without rebinding CameraX
-            if ((state.mode == CameraMode.POSE_COACH || state.mode == CameraMode.SELF) && allPoses.isNotEmpty()) {
+            // Quick Pose Carousel — scoped to active Shot List when shooting, otherwise full library
+            val carouselPoses = remember(activeShotList, allPoses) {
+                val shoot = activeShotList
+                if (shoot == null) {
+                    allPoses
+                } else {
+                    val byId = allPoses.associateBy { it.id }
+                    shoot.items.mapNotNull { byId[it.poseId] }.distinctBy { it.id }
+                }
+            }
+            val completedPoseIds = remember(activeShotList) {
+                val shoot = activeShotList ?: return@remember emptySet()
+                shoot.items.filter { it.completed }.mapTo(HashSet()) { it.poseId }
+            }
+            if ((state.mode == CameraMode.POSE_COACH || state.mode == CameraMode.SELF) && carouselPoses.isNotEmpty()) {
                 QuickPoseCarousel(
-                    poses = allPoses,
+                    poses = carouselPoses,
                     selectedPoseId = state.activePose?.id,
                     overlayStyle = state.overlayTransform.style,
-                    onSelectPose = viewModel::selectPose
+                    onSelectPose = viewModel::selectPose,
+                    completedPoseIds = completedPoseIds
                 )
             }
 

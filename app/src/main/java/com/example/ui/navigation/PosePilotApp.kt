@@ -72,25 +72,33 @@ import com.example.ui.screens.PoseDetailScreen
 import com.example.ui.screens.PoseLibraryScreen
 import com.example.ui.screens.PoseTutorialScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ShotListsScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.viewmodel.AppViewModel
 import com.example.ui.viewmodel.CameraViewModel
 import com.example.ui.viewmodel.GalleryViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.ShotListViewModel
 
 object Routes {
     const val HOME = "home"
     const val LIBRARY = "library"
     const val CAMERA = "camera"
-    const val CAMERA_WITH_POSE = "camera?poseId={poseId}"
+    const val CAMERA_WITH_POSE = "camera?poseId={poseId}&shotListId={shotListId}"
     const val GALLERY = "gallery"
     const val SETTINGS = "settings"
+    const val SHOT_LISTS = "shot_lists"
     const val POSE_DETAIL = "pose_detail/{poseId}"
     const val POSE_TUTORIAL = "pose_tutorial/{poseId}"
 
-    fun cameraRoute(poseId: String? = null) =
-        if (poseId != null) "camera?poseId=$poseId" else CAMERA
+    fun cameraRoute(poseId: String? = null, shotListId: String? = null): String {
+        val params = buildList {
+            if (poseId != null) add("poseId=$poseId")
+            if (shotListId != null) add("shotListId=$shotListId")
+        }
+        return if (params.isEmpty()) CAMERA else "$CAMERA?${params.joinToString("&")}"
+    }
 
     fun detailRoute(poseId: String) = "pose_detail/$poseId"
     fun tutorialRoute(poseId: String) = "pose_tutorial/$poseId"
@@ -118,6 +126,7 @@ fun PosePilotApp(
 
     val libraryViewModel = remember { LibraryViewModel(container) }
     val galleryViewModel = remember { GalleryViewModel(container) }
+    val shotListViewModel = remember { ShotListViewModel(container) }
     val settingsViewModel = remember { SettingsViewModel(container) }
     val cameraManager = remember { CameraManager(context) }
     val cameraViewModel = remember { CameraViewModel(container, cameraManager) }
@@ -140,6 +149,7 @@ fun PosePilotApp(
 
     val isFullScreenCamera = currentRoute.startsWith(Routes.CAMERA)
     val showChrome = !isFullScreenCamera &&
+        currentRoute != Routes.SHOT_LISTS &&
         !currentRoute.startsWith("pose_detail/") &&
         !currentRoute.startsWith("pose_tutorial/")
 
@@ -237,6 +247,7 @@ fun PosePilotApp(
                         startDestination = Routes.HOME
                     ) {
                         composable(Routes.HOME) {
+                            val shotLists by shotListViewModel.shotLists.collectAsStateWithLifecycle()
                             HomeScreen(
                                 allPoses = allPoses,
                                 recommendedPoses = recommended,
@@ -263,7 +274,12 @@ fun PosePilotApp(
                                     libraryViewModel.applyQuickFilter(custom = true)
                                     navigateTab(Routes.LIBRARY)
                                 },
-                                onOpenGallery = { navigateTab(Routes.GALLERY) }
+                                onOpenGallery = { navigateTab(Routes.GALLERY) },
+                                shotListCount = shotLists.size,
+                                onOpenShotLists = {
+                                    shotListViewModel.openShotList(null)
+                                    navController.navigate(Routes.SHOT_LISTS) { launchSingleTop = true }
+                                }
                             )
                         }
 
@@ -289,7 +305,49 @@ fun PosePilotApp(
                                 onOpenDetail = { id -> navController.navigate(Routes.detailRoute(id)) },
                                 onImportUri = libraryViewModel::importReferencePhoto,
                                 onSaveImportedPose = libraryViewModel::saveImportedPose,
-                                onDismissImport = libraryViewModel::resetImportState
+                                onDismissImport = libraryViewModel::resetImportState,
+                                onOpenShotLists = {
+                                    shotListViewModel.openShotList(null)
+                                    navController.navigate(Routes.SHOT_LISTS) { launchSingleTop = true }
+                                }
+                            )
+                        }
+
+                        composable(Routes.SHOT_LISTS) {
+                            val shotLists by shotListViewModel.shotLists.collectAsStateWithLifecycle()
+                            val selectedListId by shotListViewModel.selectedListId.collectAsStateWithLifecycle()
+                            val statusMsg by shotListViewModel.statusMessage.collectAsStateWithLifecycle()
+                            val photos by galleryViewModel.photos.collectAsStateWithLifecycle()
+                            val existingPhotoIds = remember(photos) { photos.mapTo(HashSet(photos.size)) { it.id } }
+
+                            ShotListsScreen(
+                                shotLists = shotLists,
+                                selectedListId = selectedListId,
+                                allPoses = allPoses,
+                                existingPhotoIds = existingPhotoIds,
+                                overlayStyle = prefs.overlayStyle,
+                                statusMessage = statusMsg,
+                                onBack = { navController.popBackStack() },
+                                onOpenShotList = shotListViewModel::openShotList,
+                                onCreateShotList = { title, env ->
+                                    shotListViewModel.createShotList(title, env, openAfterCreate = true)
+                                },
+                                onRenameShotList = shotListViewModel::renameShotList,
+                                onDeleteShotList = shotListViewModel::deleteShotList,
+                                onAddPose = shotListViewModel::addPose,
+                                onRemoveItem = shotListViewModel::removeItem,
+                                onMoveItemUp = shotListViewModel::moveItemUp,
+                                onMoveItemDown = shotListViewModel::moveItemDown,
+                                onToggleItemCompleted = shotListViewModel::toggleItemCompleted,
+                                onResetShoot = shotListViewModel::resetShoot,
+                                onStartShoot = { list, firstPoseId ->
+                                    navController.navigate(
+                                        Routes.cameraRoute(poseId = firstPoseId, shotListId = list.id)
+                                    ) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onDismissStatus = shotListViewModel::clearStatus
                             )
                         }
 
@@ -343,19 +401,28 @@ fun PosePilotApp(
 
                         composable(
                             route = Routes.CAMERA_WITH_POSE,
-                            arguments = listOf(navArgument("poseId") {
-                                type = NavType.StringType
-                                nullable = true
-                                defaultValue = null
-                            })
+                            arguments = listOf(
+                                navArgument("poseId") {
+                                    type = NavType.StringType
+                                    nullable = true
+                                    defaultValue = null
+                                },
+                                navArgument("shotListId") {
+                                    type = NavType.StringType
+                                    nullable = true
+                                    defaultValue = null
+                                }
+                            )
                         ) { backStack ->
                             val poseId = backStack.arguments?.getString("poseId")
+                            val shotListId = backStack.arguments?.getString("shotListId")
                             val preselected = poseId?.let { id -> allPoses.firstOrNull { it.id == id } }
                             CameraScreen(
                                 viewModel = cameraViewModel,
                                 allPoses = allPoses,
                                 prefs = prefs,
                                 preselectedPose = preselected,
+                                shotListId = shotListId,
                                 onBack = { navController.popBackStack() },
                                 onOpenGallery = {
                                     navController.navigate(Routes.GALLERY) {

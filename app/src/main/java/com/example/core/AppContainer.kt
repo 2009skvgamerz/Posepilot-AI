@@ -9,6 +9,7 @@ import com.example.data.local.GalleryRepository
 import com.example.data.local.PosePilotDatabase
 import com.example.data.local.PoseRepository
 import com.example.data.local.PreferencesStore
+import com.example.data.local.ShotListRepository
 
 /**
  * Manual dependency container keeping PosePilot lightweight and free of DI codegen overhead.
@@ -20,11 +21,14 @@ class AppContainer(context: Context) {
         appContext,
         PosePilotDatabase::class.java,
         "posepilot_local.db"
-    ).build()
+    )
+        .addMigrations(PosePilotDatabase.MIGRATION_1_2)
+        .build()
 
     val preferencesStore = PreferencesStore(appContext)
     val poseRepository = PoseRepository(database.poseDao())
-    val galleryRepository = GalleryRepository(appContext, database.photoDao())
+    val shotListRepository = ShotListRepository(database.shotListDao())
+    val galleryRepository = GalleryRepository(appContext, database.photoDao(), database.shotListDao())
     val modelVerifier = ModelVerifier(appContext)
     val poseDetectorEngine = PoseDetectorEngine(appContext, modelVerifier)
     val voiceCoach = VoiceCoach(appContext)

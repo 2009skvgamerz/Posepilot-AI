@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FilterList
@@ -86,7 +87,8 @@ fun PoseLibraryScreen(
     onOpenDetail: (String) -> Unit,
     onImportUri: (android.content.Context, android.net.Uri) -> Unit,
     onSaveImportedPose: (String, PoseCategory, PoseFraming, List<com.example.domain.model.PoseLandmark>) -> Unit,
-    onDismissImport: () -> Unit
+    onDismissImport: () -> Unit,
+    onOpenShotLists: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -137,7 +139,17 @@ fun PoseLibraryScreen(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        onClick = onOpenShotLists,
+                        modifier = Modifier.testTag("library_shot_lists_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = "Shot lists",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
                     IconButton(
                         onClick = {
                             photoPicker.launch(
