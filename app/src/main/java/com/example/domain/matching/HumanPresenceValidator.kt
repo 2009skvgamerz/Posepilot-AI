@@ -1,5 +1,8 @@
 package com.example.domain.matching
 
+import com.example.domain.coaching.CoachCue
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
 import com.example.domain.model.CameraMode
 import com.example.domain.model.LandmarkIndices
 import com.example.domain.model.PoseFraming
@@ -98,20 +101,27 @@ object HumanPresenceValidator {
             !isLandmarkUsable(landmarks[LandmarkIndices.RIGHT_HIP], minConfidence)
     }
 
+    fun noPersonHintCue(
+        lowLight: Boolean,
+        mode: CameraMode,
+        activeFraming: PoseFraming?
+    ): CoachCue = when {
+        lowLight -> CoachCue(CueId.NO_PERSON_LOW_LIGHT)
+        mode == CameraMode.GROUP -> CoachCue(CueId.NO_PERSON_GROUP)
+        mode == CameraMode.PHOTOGRAPHER -> CoachCue(CueId.NO_PERSON_PHOTOGRAPHER)
+        activeFraming == PoseFraming.FULL_BODY -> CoachCue(CueId.NO_PERSON_FULL_BODY)
+        else -> CoachCue(CueId.NO_PERSON_DEFAULT)
+    }
+
     /**
      * Provides an actionable, non-duplicate bottom banner hint when no valid person is confirmed.
      */
     fun noPersonHint(
         lowLight: Boolean,
         mode: CameraMode,
-        activeFraming: PoseFraming?
-    ): String = when {
-        lowLight -> "Lighting is dim or backlit — face a light source."
-        mode == CameraMode.GROUP -> "Step back so everyone fits inside the frame."
-        mode == CameraMode.PHOTOGRAPHER -> "Point the camera at your subject to start framing tips."
-        activeFraming == PoseFraming.FULL_BODY -> "Step back so your full body fits inside the frame."
-        else -> "Move into view — keep your head and shoulders clear."
-    }
+        activeFraming: PoseFraming?,
+        localeTag: String = CueLocalizer.DEFAULT_LOCALE_TAG
+    ): String = CueLocalizer.format(noPersonHintCue(lowLight, mode, activeFraming), localeTag)
 
     fun validate(
         landmarks: List<PoseLandmark>,

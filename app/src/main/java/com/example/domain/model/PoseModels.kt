@@ -1,5 +1,9 @@
 package com.example.domain.model
 
+import com.example.domain.coaching.CoachCue
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
+
 import com.squareup.moshi.JsonClass
 
 /**
@@ -259,7 +263,8 @@ data class JointScore(
     val angleErrorDeg: Float,
     val positionError: Float,
     val matched: Boolean,
-    val hint: String
+    val hint: String,
+    val hintCue: CoachCue? = null
 )
 
 data class PoseMatchResult(
@@ -272,7 +277,8 @@ data class PoseMatchResult(
     val missingLandmarks: List<Int> = emptyList(),
     val usedMirroring: Boolean = false,
     val bodyOrientationScore: Float = 0f,
-    val recommendedCorrection: String = "Step into the frame to begin.",
+    val recommendedCorrection: String = CueLocalizer.format(CueId.STEP_INTO_FRAME_BEGIN),
+    val correctionCue: CoachCue? = null,
     val captureReady: Boolean = false,
     val lowLightWarning: Boolean = false
 )
@@ -291,7 +297,8 @@ data class CompositionMetrics(
     val brightnessStatus: String = "Balanced",
     val horizonRollDeg: Float = 0f,
     val isHorizonLevel: Boolean = true,
-    val primaryTip: String = "Frame your subject clearly."
+    val primaryTip: String = "Frame your subject clearly.",
+    val primaryTipCue: CoachCue? = null
 )
 
 data class MultiPersonResult(
@@ -299,7 +306,8 @@ data class MultiPersonResult(
     val expectedCount: Int = 2,
     val boxes: List<NormalizedRect> = emptyList(),
     val clippedCount: Int = 0,
-    val statusMessage: String = "Position everyone inside the frame."
+    val statusMessage: String = "Position everyone inside the frame.",
+    val statusCue: CoachCue? = null
 )
 
 data class NormalizedRect(

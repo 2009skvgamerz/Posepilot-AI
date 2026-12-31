@@ -457,6 +457,9 @@ fun PosePilotApp(
                         composable(Routes.SETTINGS) {
                             val storage by settingsViewModel.storageInfo.collectAsStateWithLifecycle()
                             val msg by settingsViewModel.message.collectAsStateWithLifecycle()
+                            val localeStatuses by settingsViewModel.localeStatuses.collectAsStateWithLifecycle()
+                            val effectiveLocaleTag by settingsViewModel.effectiveLocaleTag.collectAsStateWithLifecycle()
+                            val ttsReady by settingsViewModel.ttsReady.collectAsStateWithLifecycle()
 
                             SettingsScreen(
                                 prefs = prefs,
@@ -470,7 +473,14 @@ fun PosePilotApp(
                                 onClearCache = settingsViewModel::clearCache,
                                 onDeleteCustomPoses = settingsViewModel::deleteAllCustomPoses,
                                 onReverifyModel = appViewModel::reverifyModel,
-                                onDismissMessage = settingsViewModel::clearMessage
+                                onDismissMessage = settingsViewModel::clearMessage,
+                                localeStatuses = localeStatuses,
+                                effectiveLocaleTag = effectiveLocaleTag,
+                                ttsReady = ttsReady,
+                                onRefreshVoicePacks = settingsViewModel::refreshVoicePacks,
+                                onApplyVoiceConfig = settingsViewModel::applyVoiceConfig,
+                                onPreviewVoice = settingsViewModel::previewVoice,
+                                onVoiceStatusMessage = settingsViewModel::showMessage
                             )
                         }
                     }

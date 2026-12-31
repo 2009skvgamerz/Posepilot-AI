@@ -12,7 +12,10 @@ import com.example.core.AppContainer
 import com.example.domain.camera.AspectRatioCropper
 import com.example.domain.camera.NormalizedCropRect
 import com.example.domain.coaching.AutoCaptureController
+import com.example.domain.coaching.CoachCue
 import com.example.domain.coaching.CoachEngine
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
 import com.example.domain.coaching.GestureShutterDetector
 import com.example.domain.gallery.BestShotEvaluator
 import com.example.domain.matching.CameraPoseCapture
@@ -163,6 +166,8 @@ class CameraViewModel(
     ) { id, lists ->
         id?.let { target -> lists.firstOrNull { it.id == target } }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val effectiveLocaleTag: StateFlow<String> = container.voiceCoach.effectiveLocaleTag
 
     @Volatile
     private var knownPosesById: Map<String, PoseDefinition> = emptyMap()
@@ -357,13 +362,21 @@ class CameraViewModel(
         latestLuminance = meanLuminance
         if (!isAiActive) return
         if (_uiState.value.modelStatus !is ModelStatus.Ready && _uiState.value.mode == CameraMode.PHOTOGRAPHER) {
-            val hint = HumanPresenceValidator.noPersonHint(
+            val localeTag = container.voiceCoach.effectiveLocaleTag.value
+            val hintCue = HumanPresenceValidator.noPersonHintCue(
                 lowLight = latestLuminance < 58f,
                 mode = CameraMode.PHOTOGRAPHER,
                 activeFraming = null
             )
-            val comp = CompositionAnalyzer.analyze(null, latestLuminance, latestHorizonRollDeg)
-                .copy(primaryTip = hint)
+            val comp = CompositionAnalyzer.analyze(
+                landmarks = null,
+                meanLuminance = latestLuminance,
+                horizonRollDeg = latestHorizonRollDeg,
+                localeTag = localeTag
+            ).copy(
+                primaryTip = CueLocalizer.format(hintCue, localeTag),
+                primaryTipCue = hintCue
+            )
             _liveState.update { it.copy(composition = comp) }
         }
     }
@@ -384,6 +397,7 @@ class CameraViewModel(
     fun onHorizonRollChanged(rollDeg: Float) {
         latestHorizonRollDeg = rollDeg
         if (_uiState.value.mode == CameraMode.PHOTOGRAPHER) {
+            val localeTag = container.voiceCoach.effectiveLocaleTag.value
             val live = _liveState.value
             val validLandmarks = live.liveLandmarks.takeIf { live.hasValidPerson && it.size >= 33 }
             val cropRect = currentFrameCropRect(live.liveImageWidth, live.liveImageHeight)
@@ -393,15 +407,18 @@ class CameraViewModel(
                 meanLuminance = latestLuminance,
                 horizonRollDeg = rollDeg,
                 isFrontCamera = _uiState.value.useFrontCamera,
-                cropRect = cropRect
+                cropRect = cropRect,
+                localeTag = localeTag
             )
             val comp = if (validLandmarks == null) {
+                val hintCue = HumanPresenceValidator.noPersonHintCue(
+                    lowLight = latestLuminance < 58f,
+                    mode = CameraMode.PHOTOGRAPHER,
+                    activeFraming = null
+                )
                 rawComp.copy(
-                    primaryTip = HumanPresenceValidator.noPersonHint(
-                        lowLight = latestLuminance < 58f,
-                        mode = CameraMode.PHOTOGRAPHER,
-                        activeFraming = null
-                    )
+                    primaryTip = CueLocalizer.format(hintCue, localeTag),
+                    primaryTipCue = hintCue
                 )
             } else {
                 rawComp
@@ -427,6 +444,7 @@ class CameraViewModel(
         val confirmedPoses = humanPresenceTracker.update(validPoses, confirmFrames)
 
         if (confirmedPoses.isEmpty()) {
+            val localeTag = container.voiceCoach.effectiveLocaleTag.value
             val hadValidPerson = _liveState.value.hasValidPerson
             if (hadValidPerson && !countdownJobRunning) {
                 container.voiceCoach.stop()
@@ -434,27 +452,36 @@ class CameraViewModel(
             poseMatcher.resetSmoothing()
             autoCaptureController.reset()
             gestureShutterDetector.reset()
-            val hint = HumanPresenceValidator.noPersonHint(
+            val hintCue = HumanPresenceValidator.noPersonHintCue(
                 lowLight = lowLight,
                 mode = state.mode,
                 activeFraming = state.activePose?.framing
             )
             val noPersonMatch = PoseMatchResult(
                 stage = AlignmentStage.NO_SUBJECT,
-                recommendedCorrection = hint,
+                recommendedCorrection = CueLocalizer.format(hintCue, localeTag),
+                correctionCue = hintCue,
                 lowLightWarning = lowLight
             )
-            val coach = coachEngine.process(noPersonMatch, nowMs)
+            val coach = coachEngine.process(noPersonMatch, nowMs, localeTag = localeTag)
+            val compCue = HumanPresenceValidator.noPersonHintCue(
+                lowLight = lowLight,
+                mode = CameraMode.PHOTOGRAPHER,
+                activeFraming = null
+            )
             val noPersonComp = CompositionAnalyzer.analyze(
                 landmarks = null,
                 meanLuminance = latestLuminance,
-                horizonRollDeg = latestHorizonRollDeg
+                horizonRollDeg = latestHorizonRollDeg,
+                localeTag = localeTag
             ).copy(
-                primaryTip = HumanPresenceValidator.noPersonHint(
-                    lowLight = lowLight,
-                    mode = CameraMode.PHOTOGRAPHER,
-                    activeFraming = null
-                )
+                primaryTip = CueLocalizer.format(compCue, localeTag),
+                primaryTipCue = compCue
+            )
+            val groupCue = HumanPresenceValidator.noPersonHintCue(
+                lowLight = lowLight,
+                mode = CameraMode.GROUP,
+                activeFraming = null
             )
 
             _liveState.update {
@@ -474,11 +501,8 @@ class CameraViewModel(
                         expectedCount = expected,
                         boxes = emptyList(),
                         clippedCount = 0,
-                        statusMessage = HumanPresenceValidator.noPersonHint(
-                            lowLight = lowLight,
-                            mode = CameraMode.GROUP,
-                            activeFraming = null
-                        )
+                        statusMessage = CueLocalizer.format(groupCue, localeTag),
+                        statusCue = groupCue
                     ),
                     autoCaptureProgress = 0f,
                     autoCaptureArmed = false,
@@ -499,13 +523,16 @@ class CameraViewModel(
         )
         latestCropRect = cropRect
 
+        val localeTag = container.voiceCoach.effectiveLocaleTag.value
+
         // Experimental multi-person tracking path (Group Mode only)
         if (state.mode == CameraMode.GROUP) {
             val groupEval = GroupFramingEvaluator.evaluate(
                 confirmedPoses = confirmedPoses,
                 expectedPeople = expected,
                 lowLight = lowLight,
-                cropRect = cropRect
+                cropRect = cropRect,
+                localeTag = localeTag
             )
             latestFramingCompleteness = groupEval.framingCompleteness
             _liveState.update {
@@ -529,7 +556,8 @@ class CameraViewModel(
                 meanLuminance = latestLuminance,
                 horizonRollDeg = latestHorizonRollDeg,
                 isFrontCamera = state.useFrontCamera,
-                cropRect = cropRect
+                cropRect = cropRect,
+                localeTag = localeTag
             )
             latestFramingCompleteness = when {
                 !comp.hasSubject -> 0.4f
@@ -568,23 +596,30 @@ class CameraViewModel(
                 .map { HumanPresenceValidator.effectiveConfidence(primaryPose[it]) }
                 .average()
                 .toFloat()
+            val pickCue = CoachCue(CueId.PICK_POSE_GUIDE)
             PoseMatchResult(
                 stage = AlignmentStage.GETTING_STARTED,
                 detectionConfidence = realConfidence,
-                recommendedCorrection = "Pick a pose guide to start alignment coaching.",
+                recommendedCorrection = CueLocalizer.format(pickCue, localeTag),
+                correctionCue = pickCue,
                 lowLightWarning = lowLight
             )
         }
 
-        val coach = coachEngine.process(match, nowMs)
+        val coach = coachEngine.process(match, nowMs, localeTag = localeTag)
         if (state.voiceEnabled && state.guidanceEnabled && coach.shouldSpeak &&
             ref != null && match.stage != AlignmentStage.NO_SUBJECT
         ) {
-            val spoken = when (match.stage) {
-                AlignmentStage.READY_TO_CAPTURE -> "Your pose is ready."
-                else -> coach.instruction
+            val spokenCue = if (match.stage == AlignmentStage.READY_TO_CAPTURE) {
+                CoachCue(CueId.VOICE_POSE_READY)
+            } else {
+                coach.cue
             }
-            container.voiceCoach.speak(spoken)
+            if (spokenCue != null) {
+                container.voiceCoach.speakCue(spokenCue)
+            } else {
+                container.voiceCoach.speak(coach.instruction)
+            }
         }
 
         val saveDialogOpen = _savePoseState.value !is ImportPoseState.Idle
@@ -721,7 +756,9 @@ class CameraViewModel(
         }
         _liveState.update {
             it.copy(
-                matchResult = PoseMatchResult(),
+                matchResult = PoseMatchResult(
+                    correctionCue = CoachCue(CueId.STEP_INTO_FRAME_BEGIN)
+                ),
                 warningJointIndices = emptySet(),
                 autoCaptureProgress = 0f,
                 autoCaptureArmed = false,
@@ -1019,7 +1056,10 @@ class CameraViewModel(
                         container.voiceCoach.playCountdownTick(finalTick = sec == 1)
                     }
                     if (_uiState.value.voiceEnabled && sec <= 3) {
-                        container.voiceCoach.speak("$sec", flush = true)
+                        container.voiceCoach.speakCue(
+                            CoachCue(CueId.COUNTDOWN_NUMBER, count = sec),
+                            flush = true
+                        )
                     }
                     delay(1000L)
                 }
@@ -1157,7 +1197,7 @@ class CameraViewModel(
             }
 
             if (state.voiceEnabled) {
-                container.voiceCoach.speak("Photo captured.")
+                container.voiceCoach.speakCue(CoachCue(CueId.VOICE_PHOTO_CAPTURED))
             }
 
             _uiState.update {

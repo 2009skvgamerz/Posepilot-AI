@@ -1,5 +1,9 @@
 package com.example.domain.matching
 
+import com.example.domain.coaching.CoachCue
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
+import com.example.domain.coaching.CueSide
 import com.example.domain.model.AlignmentStage
 import com.example.domain.model.JointScore
 import com.example.domain.model.LandmarkIndices
@@ -60,9 +64,11 @@ class PoseMatcher(
         }
 
         if (detectedRaw.size < 33 || referencePose.landmarks.size < 33) {
+            val cue = CoachCue(CueId.STEP_INTO_FRAME_BODY)
             return PoseMatchResult(
                 stage = AlignmentStage.NO_SUBJECT,
-                recommendedCorrection = "Step into the frame so your body is clearly visible.",
+                recommendedCorrection = CueLocalizer.format(cue),
+                correctionCue = cue,
                 lowLightWarning = lowLight
             )
         }
@@ -79,15 +85,15 @@ class PoseMatcher(
         // Gate inaccurate scores when too many required landmarks are missing or low-confidence.
         val maxAllowedMissing = if (referencePose.framing == PoseFraming.FULL_BODY) 2 else 1
         if (missing.size > maxAllowedMissing || avgConfidence < minVisibility * 0.85f) {
-            val hint = when {
-                lowLight -> "Lighting is low — face a light source or move somewhere brighter."
+            val hintCue = when {
+                lowLight -> CoachCue(CueId.LOW_LIGHT_FACE_SOURCE)
                 missing.contains(LandmarkIndices.LEFT_SHOULDER) || missing.contains(LandmarkIndices.RIGHT_SHOULDER) ->
-                    "Make sure both shoulders are inside the frame."
+                    CoachCue(CueId.SHOW_BOTH_SHOULDERS)
                 missing.contains(LandmarkIndices.LEFT_ANKLE) || missing.contains(LandmarkIndices.RIGHT_ANKLE) ->
-                    "Move slightly farther back so your full body fits in frame."
+                    CoachCue(CueId.STEP_BACK_FULL_BODY)
                 missing.contains(LandmarkIndices.LEFT_WRIST) || missing.contains(LandmarkIndices.RIGHT_WRIST) ->
-                    "Keep your hands visible inside the frame."
-                else -> "Step back slightly and hold still for a moment."
+                    CoachCue(CueId.KEEP_HANDS_VISIBLE)
+                else -> CoachCue(CueId.STEP_BACK_HOLD_STILL)
             }
             return PoseMatchResult(
                 alignmentScore = (smoothedScore ?: 0f) * 0.8f,
@@ -95,7 +101,8 @@ class PoseMatcher(
                 stage = AlignmentStage.LOW_CONFIDENCE,
                 detectionConfidence = avgConfidence,
                 missingLandmarks = missing,
-                recommendedCorrection = hint,
+                recommendedCorrection = CueLocalizer.format(hintCue),
+                correctionCue = hintCue,
                 captureReady = false,
                 lowLightWarning = lowLight
             )
@@ -130,16 +137,25 @@ class PoseMatcher(
             else -> AlignmentStage.GETTING_STARTED
         }
 
-        val topCorrection = when {
+        val topCorrectionCue: CoachCue = when {
             lowLight && percent < captureThresholdPercent ->
-                "Improve lighting for steadier tracking."
+                CoachCue(CueId.IMPROVE_LIGHTING_TRACKING)
             stage == AlignmentStage.READY_TO_CAPTURE ->
-                "Hold your current position — ready to capture."
+                CoachCue(CueId.HOLD_READY_TO_CAPTURE)
             best.unmatchedJoints.isNotEmpty() ->
-                best.unmatchedJoints.first().hint
+                best.unmatchedJoints.first().hintCue ?: CoachCue(CueId.HOLD_STILL)
             missing.isNotEmpty() ->
-                "Keep your whole pose inside the frame."
-            else -> "Hold still for a moment."
+                CoachCue(CueId.KEEP_WHOLE_POSE_IN_FRAME)
+            else -> CoachCue(CueId.HOLD_STILL)
+        }
+
+        val topCorrection = if (best.unmatchedJoints.isNotEmpty() &&
+            !(lowLight && percent < captureThresholdPercent) &&
+            stage != AlignmentStage.READY_TO_CAPTURE
+        ) {
+            best.unmatchedJoints.first().hint
+        } else {
+            CueLocalizer.format(topCorrectionCue)
         }
 
         return PoseMatchResult(
@@ -153,6 +169,7 @@ class PoseMatcher(
             usedMirroring = best.usedMirroring,
             bodyOrientationScore = best.orientationScore,
             recommendedCorrection = topCorrection,
+            correctionCue = topCorrectionCue,
             captureReady = stage == AlignmentStage.READY_TO_CAPTURE && !lowLight,
             lowLightWarning = lowLight
         )
@@ -217,14 +234,15 @@ class PoseMatcher(
             if (isMatched) {
                 matched += spec.name
             } else {
-                val hint = directionAwareHint(spec, detAngle, refAngle, det[spec.c], ref[spec.c])
+                val hintCue = directionAwareHintCue(spec, detAngle, refAngle, det[spec.c], ref[spec.c])
                 unmatched += JointScore(
                     name = spec.name,
                     landmarkIndex = spec.targetIndex,
                     angleErrorDeg = error,
                     positionError = posErr,
                     matched = false,
-                    hint = hint
+                    hint = CueLocalizer.format(hintCue),
+                    hintCue = hintCue
                 )
             }
         }
@@ -272,17 +290,19 @@ class PoseMatcher(
         val orientationScore = spineScore * 0.6f + yawScore * 0.4f
 
         if (yawProxyErr > 0.25f) {
+            val yawCue = if (detShouldersToTorso > refShouldersToTorso) {
+                CoachCue(CueId.TURN_SHOULDERS_SIDEWAYS)
+            } else {
+                CoachCue(CueId.TURN_SHOULDERS_CAMERA)
+            }
             unmatched += JointScore(
                 name = "Shoulder Angle",
                 landmarkIndex = LandmarkIndices.LEFT_SHOULDER,
                 angleErrorDeg = yawProxyErr * 90f,
                 positionError = yawProxyErr,
                 matched = false,
-                hint = if (detShouldersToTorso > refShouldersToTorso) {
-                    "Turn your shoulders slightly sideways."
-                } else {
-                    "Turn your shoulders slightly toward the camera."
-                }
+                hint = CueLocalizer.format(yawCue),
+                hintCue = yawCue
             )
         }
 
@@ -351,24 +371,24 @@ class PoseMatcher(
 
     private fun dist2D(a: PoseLandmark, b: PoseLandmark): Float = hypot(a.x - b.x, a.y - b.y)
 
-    private fun directionAwareHint(
+    private fun directionAwareHintCue(
         spec: AngleSpec,
         detAngle: Float,
         refAngle: Float,
         detTip: PoseLandmark,
         refTip: PoseLandmark
-    ): String {
-        val side = if (spec.name.startsWith("Left")) "left" else "right"
+    ): CoachCue {
+        val side = if (spec.name.startsWith("Left")) CueSide.LEFT else CueSide.RIGHT
         return when {
             spec.name.contains("Elbow") ->
-                if (detAngle > refAngle) "Bend your $side elbow slightly." else "Straighten your $side elbow a little."
+                CoachCue(if (detAngle > refAngle) CueId.BEND_ELBOW else CueId.STRAIGHTEN_ELBOW, side = side)
             spec.name.contains("Shoulder") ->
-                if (detTip.y > refTip.y) "Raise your $side hand slightly." else "Lower your $side hand slightly."
+                CoachCue(if (detTip.y > refTip.y) CueId.RAISE_HAND else CueId.LOWER_HAND, side = side)
             spec.name.contains("Knee") ->
-                if (detAngle > refAngle) "Bend your $side knee slightly." else "Straighten your $side knee slightly."
+                CoachCue(if (detAngle > refAngle) CueId.BEND_KNEE else CueId.STRAIGHTEN_KNEE, side = side)
             spec.name.contains("Hip") ->
-                if (abs(detTip.x) < abs(refTip.x)) "Step your $side leg slightly outward." else "Bring your $side leg slightly closer."
-            else -> spec.defaultHint
+                CoachCue(if (abs(detTip.x) < abs(refTip.x)) CueId.STEP_LEG_OUTWARD else CueId.BRING_LEG_CLOSER, side = side)
+            else -> CoachCue(CueId.HOLD_STILL, side = side)
         }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -27,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,8 +38,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ai.SpeechLocaleOption
+import com.example.ai.VoicePackAvailability
 import com.example.core.AppConfig
 import com.example.data.local.StorageInfo
+import com.example.domain.coaching.CueLocalizer
 import com.example.domain.model.AccentOption
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ImageQualityOption
@@ -61,12 +69,37 @@ fun SettingsScreen(
     onClearCache: () -> Unit,
     onDeleteCustomPoses: () -> Unit,
     onReverifyModel: () -> Unit,
-    onDismissMessage: () -> Unit
+    onDismissMessage: () -> Unit,
+    localeStatuses: List<SpeechLocaleOption> = CueLocalizer.supportedLocales.map {
+        SpeechLocaleOption(it, VoicePackAvailability.CHECKING)
+    },
+    effectiveLocaleTag: String = CueLocalizer.DEFAULT_LOCALE_TAG,
+    ttsReady: Boolean = true,
+    onRefreshVoicePacks: () -> Unit = {},
+    onApplyVoiceConfig: (AppPreferences) -> Unit = {},
+    onPreviewVoice: (AppPreferences) -> Unit = {},
+    onVoiceStatusMessage: (String) -> Unit = {}
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var confirmDeleteCustom by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         onRefreshStorage()
+        onRefreshVoicePacks()
+    }
+
+    LaunchedEffect(prefs.speechLanguageTag, prefs.speechRate, prefs.speechVolume) {
+        onApplyVoiceConfig(prefs)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshVoicePacks()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -156,36 +189,6 @@ fun SettingsScreen(
                 SwitchRow("Show Alignment Percentage", prefs.showAlignmentPercent) { v ->
                     onUpdatePrefs { it.copy(showAlignmentPercent = v) }
                 }
-                SwitchRow("Voice Guidance (Text-to-Speech)", prefs.voiceEnabled) { v ->
-                    onUpdatePrefs { it.copy(voiceEnabled = v) }
-                }
-                if (prefs.voiceEnabled) {
-                    Text("Voice Speed: ${String.format("%.1f×", prefs.speechRate)}", style = MaterialTheme.typography.labelLarge)
-                    Slider(
-                        value = prefs.speechRate,
-                        onValueChange = { r -> onUpdatePrefs { it.copy(speechRate = r) } },
-                        valueRange = 0.6f..1.5f
-                    )
-                    Text("Voice Volume: ${(prefs.speechVolume * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
-                    Slider(
-                        value = prefs.speechVolume,
-                        onValueChange = { v -> onUpdatePrefs { it.copy(speechVolume = v) } },
-                        valueRange = 0.2f..1.0f
-                    )
-                    Text("Language", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        availableLocales.forEach { (tag, label) ->
-                            FilterChip(
-                                selected = prefs.speechLanguageTag == tag,
-                                onClick = { onUpdatePrefs { it.copy(speechLanguageTag = tag) } },
-                                label = { Text(label.replace("English ", "")) }
-                            )
-                        }
-                    }
-                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow("Automatic Photo Capture", prefs.autoCaptureEnabled) { v ->
                     onUpdatePrefs { it.copy(autoCaptureEnabled = v) }
@@ -241,6 +244,18 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // VOICE GUIDANCE
+            VoiceGuidanceCard(
+                prefs = prefs,
+                localeStatuses = localeStatuses,
+                effectiveLocaleTag = effectiveLocaleTag,
+                ttsReady = ttsReady,
+                onUpdatePrefs = onUpdatePrefs,
+                onRefreshVoicePacks = onRefreshVoicePacks,
+                onPreviewVoice = { onPreviewVoice(prefs) },
+                onStatusMessage = onVoiceStatusMessage
+            )
 
             // APPEARANCE
             SettingsGroup("Appearance") {

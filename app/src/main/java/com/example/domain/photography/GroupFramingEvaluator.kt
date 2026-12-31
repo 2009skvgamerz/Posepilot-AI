@@ -1,6 +1,9 @@
 package com.example.domain.photography
 
 import com.example.domain.camera.NormalizedCropRect
+import com.example.domain.coaching.CoachCue
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.model.CameraMode
 import com.example.domain.model.MultiPersonResult
@@ -25,21 +28,24 @@ object GroupFramingEvaluator {
         confirmedPoses: List<List<PoseLandmark>>,
         expectedPeople: Int,
         lowLight: Boolean = false,
-        cropRect: NormalizedCropRect = NormalizedCropRect.FULL
+        cropRect: NormalizedCropRect = NormalizedCropRect.FULL,
+        localeTag: String = CueLocalizer.DEFAULT_LOCALE_TAG
     ): GroupFramingEvaluation {
         val expected = expectedPeople.coerceIn(2, MAX_SUPPORTED_PEOPLE)
         if (confirmedPoses.isEmpty()) {
+            val cue = HumanPresenceValidator.noPersonHintCue(
+                lowLight = lowLight,
+                mode = CameraMode.GROUP,
+                activeFraming = null
+            )
             return GroupFramingEvaluation(
                 result = MultiPersonResult(
                     detectedCount = 0,
                     expectedCount = expected,
                     boxes = emptyList(),
                     clippedCount = 0,
-                    statusMessage = HumanPresenceValidator.noPersonHint(
-                        lowLight = lowLight,
-                        mode = CameraMode.GROUP,
-                        activeFraming = null
-                    )
+                    statusMessage = CueLocalizer.format(cue, localeTag),
+                    statusCue = cue
                 ),
                 framingCompleteness = 0.25f
             )
@@ -58,13 +64,15 @@ object GroupFramingEvaluator {
         }
 
         if (boxes.isEmpty()) {
+            val cue = CoachCue(CueId.NO_PERSON)
             return GroupFramingEvaluation(
                 result = MultiPersonResult(
                     detectedCount = 0,
                     expectedCount = expected,
                     boxes = emptyList(),
                     clippedCount = 0,
-                    statusMessage = HumanPresenceValidator.NO_PERSON_MESSAGE
+                    statusMessage = CueLocalizer.format(cue, localeTag),
+                    statusCue = cue
                 ),
                 framingCompleteness = 0.25f
             )
@@ -75,11 +83,11 @@ object GroupFramingEvaluator {
         val clipPenalty = (clippedCount.toFloat() / boxes.size.toFloat()) * 0.35f
         val completeness = (coverage * 0.85f + 0.15f - clipPenalty).coerceIn(0.2f, 1f)
 
-        val statusMsg = when {
-            clippedCount > 0 -> "Someone is close to the frame edge — step back slightly."
-            lowLight && boxes.size < expected -> "Low light — detected ${boxes.size} of $expected people. Add light or step closer."
-            boxes.size < expected -> "Detected ${boxes.size} of $expected people. Move into frame."
-            else -> "All ${boxes.size} people framed clearly."
+        val statusCue = when {
+            clippedCount > 0 -> CoachCue(CueId.GROUP_EDGE_CLIPPED)
+            lowLight && boxes.size < expected -> CoachCue(CueId.GROUP_LOW_LIGHT_COUNT, count = boxes.size, expected = expected)
+            boxes.size < expected -> CoachCue(CueId.GROUP_COUNT_PARTIAL, count = boxes.size, expected = expected)
+            else -> CoachCue(CueId.GROUP_ALL_FRAMED, count = boxes.size)
         }
 
         return GroupFramingEvaluation(
@@ -88,7 +96,8 @@ object GroupFramingEvaluator {
                 expectedCount = expected,
                 boxes = boxes,
                 clippedCount = clippedCount,
-                statusMessage = statusMsg
+                statusMessage = CueLocalizer.format(statusCue, localeTag),
+                statusCue = statusCue
             ),
             framingCompleteness = completeness
         )

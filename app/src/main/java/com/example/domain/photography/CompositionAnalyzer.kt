@@ -2,6 +2,10 @@ package com.example.domain.photography
 
 import com.example.domain.camera.AspectRatioCropper
 import com.example.domain.camera.NormalizedCropRect
+import com.example.domain.coaching.CoachCue
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
+import com.example.domain.coaching.CueSide
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.model.CompositionMetrics
 import com.example.domain.model.LandmarkIndices
@@ -20,7 +24,8 @@ object CompositionAnalyzer {
         horizonRollDeg: Float,
         minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
         isFrontCamera: Boolean = false,
-        cropRect: NormalizedCropRect = NormalizedCropRect.FULL
+        cropRect: NormalizedCropRect = NormalizedCropRect.FULL,
+        localeTag: String = CueLocalizer.DEFAULT_LOCALE_TAG
     ): CompositionMetrics {
         val brightnessStatus = when {
             meanLuminance < 48f -> "Very Dark"
@@ -32,11 +37,11 @@ object CompositionAnalyzer {
         val isLevel = abs(horizonRollDeg) <= 2.5f
 
         if (landmarks == null || landmarks.size < 33) {
-            val tip = when {
-                !isLevel -> levelTip(horizonRollDeg)
-                meanLuminance < 65f -> "Lighting is dim — move toward a light source."
-                meanLuminance > 215f -> "Highlights look bright — avoid direct glare."
-                else -> "Point the camera so your subject fits inside the frame."
+            val tipCue = when {
+                !isLevel -> levelTipCue(horizonRollDeg)
+                meanLuminance < 65f -> CoachCue(CueId.COMP_DIM_LIGHT)
+                meanLuminance > 215f -> CoachCue(CueId.COMP_BRIGHT_HIGHLIGHTS)
+                else -> CoachCue(CueId.COMP_POINT_AT_SUBJECT)
             }
             return CompositionMetrics(
                 hasSubject = false,
@@ -44,7 +49,8 @@ object CompositionAnalyzer {
                 brightnessStatus = brightnessStatus,
                 horizonRollDeg = horizonRollDeg,
                 isHorizonLevel = isLevel,
-                primaryTip = tip
+                primaryTip = CueLocalizer.format(tipCue, localeTag),
+                primaryTipCue = tipCue
             )
         }
 
@@ -52,13 +58,15 @@ object CompositionAnalyzer {
             idx in LandmarkIndices.CORE_FULL && HumanPresenceValidator.effectiveConfidence(lm) >= minVisibility
         }
         if (visible.size < 4) {
+            val cue = CoachCue(CueId.COMP_STEP_BACK_SUBJECT)
             return CompositionMetrics(
                 hasSubject = false,
                 meanLuminance = meanLuminance,
                 brightnessStatus = brightnessStatus,
                 horizonRollDeg = horizonRollDeg,
                 isHorizonLevel = isLevel,
-                primaryTip = "Step back slightly so the full subject is visible."
+                primaryTip = CueLocalizer.format(cue, localeTag),
+                primaryTipCue = cue
             )
         }
 
@@ -107,23 +115,23 @@ object CompositionAnalyzer {
 
         val subjectHeight = (relBottom - relTop).coerceIn(0f, 1.5f)
 
-        val tip = when {
-            !isLevel -> levelTip(horizonRollDeg)
-            headCutOff -> "Tilt slightly up — leave a little headroom."
-            feetCutOff -> "Avoid cutting off the feet — step back slightly."
-            noseVisible && headroom > 0.28f -> "Reduce excessive headroom above the subject."
-            subjectHeight < 0.36f -> "Move closer to fill more of the frame."
-            relLeft < 0.05f -> if (isFrontCamera) "Shift slightly right to stay in frame." else "Move the camera slightly left."
-            relRight > 0.95f -> if (isFrontCamera) "Shift slightly left to stay in frame." else "Move the camera slightly right."
+        val tipCue = when {
+            !isLevel -> levelTipCue(horizonRollDeg)
+            headCutOff -> CoachCue(CueId.COMP_TILT_UP_HEADROOM)
+            feetCutOff -> CoachCue(CueId.COMP_FEET_CUT_OFF)
+            noseVisible && headroom > 0.28f -> CoachCue(CueId.COMP_EXCESSIVE_HEADROOM)
+            subjectHeight < 0.36f -> CoachCue(CueId.COMP_MOVE_CLOSER)
+            relLeft < 0.05f -> if (isFrontCamera) CoachCue(CueId.COMP_SHIFT_IN_FRAME, CueSide.RIGHT) else CoachCue(CueId.COMP_MOVE_CAMERA, CueSide.LEFT)
+            relRight > 0.95f -> if (isFrontCamera) CoachCue(CueId.COMP_SHIFT_IN_FRAME, CueSide.LEFT) else CoachCue(CueId.COMP_MOVE_CAMERA, CueSide.RIGHT)
             abs(horizontalOffset) > 0.22f -> when {
-                isFrontCamera && horizontalOffset > 0f -> "Step slightly left to balance framing."
-                isFrontCamera -> "Step slightly right to balance framing."
-                horizontalOffset > 0f -> "Pan slightly right to balance framing."
-                else -> "Pan slightly left to balance framing."
+                isFrontCamera && horizontalOffset > 0f -> CoachCue(CueId.COMP_STEP_BALANCE, CueSide.LEFT)
+                isFrontCamera -> CoachCue(CueId.COMP_STEP_BALANCE, CueSide.RIGHT)
+                horizontalOffset > 0f -> CoachCue(CueId.COMP_PAN_BALANCE, CueSide.RIGHT)
+                else -> CoachCue(CueId.COMP_PAN_BALANCE, CueSide.LEFT)
             }
-            meanLuminance < 62f -> "Low light detected — face your subject toward light."
-            meanLuminance > 215f -> "Scene is very bright — tap to lower exposure."
-            else -> "Composition looks balanced — ready to shoot."
+            meanLuminance < 62f -> CoachCue(CueId.COMP_LOW_LIGHT_FACE)
+            meanLuminance > 215f -> CoachCue(CueId.COMP_VERY_BRIGHT_EXPOSURE)
+            else -> CoachCue(CueId.COMP_BALANCED_READY)
         }
 
         // Keep subjectLeft/Top/Right/Bottom in full-frame coordinates so FIT_CENTER overlay aligns accurately.
@@ -141,11 +149,11 @@ object CompositionAnalyzer {
             brightnessStatus = brightnessStatus,
             horizonRollDeg = horizonRollDeg,
             isHorizonLevel = isLevel,
-            primaryTip = tip
+            primaryTip = CueLocalizer.format(tipCue, localeTag),
+            primaryTipCue = tipCue
         )
     }
 
-    private fun levelTip(rollDeg: Float): String =
-        if (rollDeg > 0f) "Level horizon — tilt camera slightly left."
-        else "Level horizon — tilt camera slightly right."
+    private fun levelTipCue(rollDeg: Float): CoachCue =
+        CoachCue(CueId.COMP_LEVEL_HORIZON, if (rollDeg > 0f) CueSide.LEFT else CueSide.RIGHT)
 }

@@ -6,7 +6,8 @@ import com.example.domain.model.PoseMatchResult
 data class CoachOutput(
     val instruction: String,
     val shouldSpeak: Boolean,
-    val stage: AlignmentStage
+    val stage: AlignmentStage,
+    val cue: CoachCue? = null
 )
 
 /**
@@ -18,54 +19,81 @@ class CoachEngine(
     private val repeatSpeechCooldownMs: Long = 4500L
 ) {
     private var lastInstruction: String = ""
+    private var lastCue: CoachCue? = null
     private var lastChangeTimeMs: Long = 0L
-    private var lastSpokenInstruction: String = ""
+    private var lastSpokenKey: String = ""
     private var lastSpokenTimeMs: Long = 0L
 
     fun reset() {
         lastInstruction = ""
+        lastCue = null
         lastChangeTimeMs = 0L
-        lastSpokenInstruction = ""
+        lastSpokenKey = ""
         lastSpokenTimeMs = 0L
     }
 
-    fun process(result: PoseMatchResult, nowMs: Long): CoachOutput {
-        val candidate = result.recommendedCorrection.ifBlank { "Hold still for a moment." }
+    fun process(
+        result: PoseMatchResult,
+        nowMs: Long,
+        localeTag: String = CueLocalizer.DEFAULT_LOCALE_TAG
+    ): CoachOutput {
+        val candidateCue = result.correctionCue ?: if (result.recommendedCorrection.isBlank()) {
+            CoachCue(CueId.HOLD_STILL)
+        } else {
+            null
+        }
+        val candidateKey = candidateCue?.toString()
+            ?: result.recommendedCorrection.ifBlank { CueLocalizer.format(CueId.HOLD_STILL) }
+        val candidateText = if (result.recommendedCorrection.isNotBlank() && result.correctionCue == null) {
+            result.recommendedCorrection
+        } else if (candidateCue != null) {
+            CueLocalizer.format(candidateCue, localeTag)
+        } else {
+            CueLocalizer.format(CueId.HOLD_STILL, localeTag)
+        }
 
         val isUrgentStage = result.stage == AlignmentStage.READY_TO_CAPTURE ||
             result.stage == AlignmentStage.NO_SUBJECT ||
             result.stage == AlignmentStage.LOW_CONFIDENCE
 
         val elapsed = nowMs - lastChangeTimeMs
-        val activeInstruction = if (lastInstruction.isEmpty() || isUrgentStage || elapsed >= instructionCooldownMs) {
-            if (candidate != lastInstruction) {
-                lastInstruction = candidate
+        val activeInstruction: String
+        val activeCue: CoachCue?
+        if (lastInstruction.isEmpty() || isUrgentStage || elapsed >= instructionCooldownMs) {
+            val previousKey = lastCue?.toString() ?: lastInstruction
+            if (candidateKey != previousKey || candidateText != lastInstruction) {
                 lastChangeTimeMs = nowMs
             }
-            candidate
+            lastInstruction = candidateText
+            lastCue = candidateCue
+            activeInstruction = candidateText
+            activeCue = candidateCue
         } else {
-            lastInstruction
+            activeCue = lastCue
+            activeInstruction = lastCue?.let { CueLocalizer.format(it, localeTag) } ?: lastInstruction
         }
 
+        val activeKey = activeCue?.toString() ?: activeInstruction
         val speechElapsed = nowMs - lastSpokenTimeMs
         val shouldSpeak = when {
             result.stage == AlignmentStage.NO_SUBJECT -> false
             activeInstruction.isBlank() -> false
-            activeInstruction != lastSpokenInstruction && speechElapsed >= 1600L -> true
-            activeInstruction == lastSpokenInstruction && speechElapsed >= repeatSpeechCooldownMs &&
+            activeKey != lastSpokenKey && speechElapsed >= 1600L -> true
+            activeKey == lastSpokenKey && speechElapsed >= repeatSpeechCooldownMs &&
                 result.stage != AlignmentStage.READY_TO_CAPTURE -> true
             else -> false
         }
 
         if (shouldSpeak) {
-            lastSpokenInstruction = activeInstruction
+            lastSpokenKey = activeKey
             lastSpokenTimeMs = nowMs
         }
 
         return CoachOutput(
             instruction = activeInstruction,
             shouldSpeak = shouldSpeak,
-            stage = result.stage
+            stage = result.stage,
+            cue = activeCue
         )
     }
 }

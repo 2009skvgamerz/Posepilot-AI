@@ -107,6 +107,8 @@ import com.example.R
 import com.example.ai.FrameGate
 import com.example.ai.ThermalLevel
 import com.example.domain.camera.AspectRatioCropper
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueLocalizer
 import com.example.domain.matching.CoordMapper
 import com.example.domain.matching.HumanPresenceValidator
 import com.example.domain.matching.PreviewScaleMode
@@ -151,6 +153,7 @@ fun CameraScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savePoseState by viewModel.savePoseState.collectAsStateWithLifecycle()
     val activeShotList by viewModel.activeShotList.collectAsStateWithLifecycle()
+    val effectiveLocaleTag by viewModel.effectiveLocaleTag.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -702,10 +705,10 @@ fun CameraScreen(
                     )
                     Text(
                         text = when {
-                            isSavePoseCountdown && countdown <= 2 -> "Hold your pose"
-                            isSavePoseCountdown -> "Save pose in"
-                            countdown <= 2 -> "Hold steady"
-                            else -> "Get ready"
+                            isSavePoseCountdown && countdown <= 2 -> CueLocalizer.format(CueId.HOLD_YOUR_POSE, effectiveLocaleTag)
+                            isSavePoseCountdown -> CueLocalizer.format(CueId.SAVE_POSE_IN, effectiveLocaleTag)
+                            countdown <= 2 -> CueLocalizer.format(CueId.HOLD_STEADY, effectiveLocaleTag)
+                            else -> CueLocalizer.format(CueId.GET_READY, effectiveLocaleTag)
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = ringColor

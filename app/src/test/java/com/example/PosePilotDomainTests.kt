@@ -5,7 +5,10 @@ import com.example.ai.ModelIntegrity
 import com.example.data.local.LandmarkSerializer
 import com.example.data.starter.StarterPoses
 import com.example.domain.coaching.AutoCaptureController
+import com.example.domain.coaching.CoachCue
 import com.example.domain.coaching.CoachEngine
+import com.example.domain.coaching.CueId
+import com.example.domain.coaching.CueSide
 import com.example.domain.gallery.BestShotEvaluator
 import com.example.domain.matching.CoordMapper
 import com.example.domain.matching.PoseMatcher
@@ -146,12 +149,16 @@ class PosePilotDomainTests {
         val matcher = PoseMatcher(emaAlpha = 1.0f)
         val base = matcher.evaluate(pose.landmarks, pose).copy(
             stage = AlignmentStage.GETTING_STARTED,
-            recommendedCorrection = "Raise your right hand slightly."
+            recommendedCorrection = "Raise your right hand slightly.",
+            correctionCue = CoachCue(CueId.RAISE_HAND, side = CueSide.RIGHT)
         )
         val first = coach.process(base, 1000L)
         assertEquals("Raise your right hand slightly.", first.instruction)
 
-        val changedSoon = base.copy(recommendedCorrection = "Bend your left elbow slightly.")
+        val changedSoon = base.copy(
+            recommendedCorrection = "Bend your left elbow slightly.",
+            correctionCue = CoachCue(CueId.BEND_ELBOW, side = CueSide.LEFT)
+        )
         val suppressed = coach.process(changedSoon, 1500L)
         assertEquals("Cooldown should prevent rapid flicker", "Raise your right hand slightly.", suppressed.instruction)
 
