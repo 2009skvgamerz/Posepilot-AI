@@ -31,7 +31,7 @@ class Phase6V2CueTests {
                     "Missing translation for $cueId in base language '$lang'",
                     CueLocalizer.hasTranslation(cueId, lang)
                 )
-                val cue = CoachCue(id = cueId, side = CueSide.LEFT, count = 2, expected = 4)
+                val cue = CoachCue(id = cueId, side = CueSide.LEFT, count = 2, expected = 4, person = 2)
                 val formatted = CueLocalizer.format(cue, localeTag)
                 assertTrue(
                     "Blank formatted cue for $cueId in '$localeTag'",
@@ -48,6 +48,10 @@ class Phase6V2CueTests {
                 assertFalse(
                     "Unresolved placeholder {expected} for $cueId in '$localeTag': $formatted",
                     formatted.contains("{expected}")
+                )
+                assertFalse(
+                    "Unresolved placeholder {person} for $cueId in '$localeTag': $formatted",
+                    formatted.contains("{person}")
                 )
             }
         }

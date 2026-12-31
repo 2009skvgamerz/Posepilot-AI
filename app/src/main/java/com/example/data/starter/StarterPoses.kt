@@ -755,7 +755,7 @@ object StarterPoses {
             )
         ),
 
-        // 13. COUPLE (Expected 2 — primary subject template shown cleanly for framing)
+        // 13. COUPLE (Expected 2 — full left-to-right reference figures for multi-person scoring)
         PoseDefinition(
             id = "couple_shoulder_lean",
             name = "Close Shoulder Lean",
@@ -774,13 +774,24 @@ object StarterPoses {
                 "Tilt heads gently inward and keep both faces well lit."
             ),
             landmarks = buildPose(
-                headX = 0.46f, headY = 0.16f,
-                lShX = 0.57f, lShY = 0.28f, rShX = 0.39f, rShY = 0.27f,
-                lElX = 0.67f, lElY = 0.38f, rElX = 0.33f, rElY = 0.41f,
-                lWrX = 0.75f, lWrY = 0.41f, rWrX = 0.36f, rWrY = 0.53f,
-                lHipX = 0.54f, lHipY = 0.52f, rHipX = 0.42f, rHipY = 0.52f,
-                lKnX = 0.55f, lKnY = 0.71f, rKnX = 0.41f, rKnY = 0.71f,
-                lAnX = 0.56f, lAnY = 0.89f, rAnX = 0.41f, rAnY = 0.89f
+                headX = 0.36f, headY = 0.17f,
+                lShX = 0.43f, lShY = 0.28f, rShX = 0.27f, rShY = 0.27f,
+                lElX = 0.50f, lElY = 0.39f, rElX = 0.22f, rElY = 0.41f,
+                lWrX = 0.57f, lWrY = 0.44f, rWrX = 0.24f, rWrY = 0.53f,
+                lHipX = 0.41f, lHipY = 0.52f, rHipX = 0.30f, rHipY = 0.52f,
+                lKnX = 0.42f, lKnY = 0.71f, rKnX = 0.29f, rKnY = 0.71f,
+                lAnX = 0.43f, lAnY = 0.89f, rAnX = 0.29f, rAnY = 0.89f
+            ),
+            extraFigures = listOf(
+                buildPose(
+                    headX = 0.64f, headY = 0.18f,
+                    lShX = 0.73f, lShY = 0.28f, rShX = 0.57f, rShY = 0.29f,
+                    lElX = 0.78f, lElY = 0.41f, rElX = 0.50f, rElY = 0.40f,
+                    lWrX = 0.76f, lWrY = 0.53f, rWrX = 0.44f, rWrY = 0.45f,
+                    lHipX = 0.70f, lHipY = 0.53f, rHipX = 0.59f, rHipY = 0.53f,
+                    lKnX = 0.71f, lKnY = 0.71f, rKnX = 0.58f, rKnY = 0.71f,
+                    lAnX = 0.71f, lAnY = 0.89f, rAnX = 0.57f, rAnY = 0.89f
+                )
             ),
             expectedPeople = 2
         ),
@@ -802,18 +813,29 @@ object StarterPoses {
                 "Leave space around both silhouettes in the background."
             ),
             landmarks = buildPose(
-                headX = 0.48f, headY = 0.16f,
-                lShX = 0.58f, lShY = 0.27f, rShX = 0.40f, rShY = 0.27f,
-                lElX = 0.70f, lElY = 0.37f, rElX = 0.34f, rElY = 0.42f,
-                lWrX = 0.81f, lWrY = 0.45f, rWrX = 0.33f, rWrY = 0.55f,
-                lHipX = 0.55f, lHipY = 0.52f, rHipX = 0.43f, rHipY = 0.52f,
-                lKnX = 0.60f, lKnY = 0.70f, rKnX = 0.39f, rKnY = 0.71f,
-                lAnX = 0.64f, lAnY = 0.89f, rAnX = 0.36f, rAnY = 0.89f
+                headX = 0.30f, headY = 0.17f,
+                lShX = 0.38f, lShY = 0.28f, rShX = 0.22f, rShY = 0.28f,
+                lElX = 0.45f, lElY = 0.38f, rElX = 0.18f, rElY = 0.42f,
+                lWrX = 0.50f, lWrY = 0.46f, rWrX = 0.17f, rWrY = 0.54f,
+                lHipX = 0.36f, lHipY = 0.52f, rHipX = 0.25f, rHipY = 0.52f,
+                lKnX = 0.40f, lKnY = 0.70f, rKnX = 0.23f, rKnY = 0.71f,
+                lAnX = 0.43f, lAnY = 0.89f, rAnX = 0.21f, rAnY = 0.89f
+            ),
+            extraFigures = listOf(
+                buildPose(
+                    headX = 0.70f, headY = 0.17f,
+                    lShX = 0.78f, lShY = 0.28f, rShX = 0.62f, rShY = 0.28f,
+                    lElX = 0.82f, lElY = 0.42f, rElX = 0.55f, rElY = 0.38f,
+                    lWrX = 0.83f, lWrY = 0.54f, rWrX = 0.50f, rWrY = 0.46f,
+                    lHipX = 0.75f, lHipY = 0.52f, rHipX = 0.64f, rHipY = 0.52f,
+                    lKnX = 0.77f, lKnY = 0.71f, rKnX = 0.60f, rKnY = 0.70f,
+                    lAnX = 0.79f, lAnY = 0.89f, rAnX = 0.57f, rAnY = 0.89f
+                )
             ),
             expectedPeople = 2
         ),
 
-        // 14. GROUP (Expected 3–4)
+        // 14. GROUP (Expected 3 — full left-to-right reference figures for multi-person scoring)
         PoseDefinition(
             id = "group_staggered_line",
             name = "Staggered Friends Triangle",
@@ -832,13 +854,33 @@ object StarterPoses {
                 "Verify every person's head and feet stay inside the grid margin."
             ),
             landmarks = buildPose(
-                headX = 0.50f, headY = 0.17f,
-                lShX = 0.59f, lShY = 0.28f, rShX = 0.41f, rShY = 0.28f,
-                lElX = 0.69f, lElY = 0.34f, rElX = 0.31f, rElY = 0.34f,
-                lWrX = 0.79f, lWrY = 0.33f, rWrX = 0.21f, rWrY = 0.33f,
-                lHipX = 0.56f, lHipY = 0.53f, rHipX = 0.44f, rHipY = 0.53f,
-                lKnX = 0.57f, lKnY = 0.71f, rKnX = 0.43f, rKnY = 0.71f,
-                lAnX = 0.58f, lAnY = 0.89f, rAnX = 0.42f, rAnY = 0.89f
+                headX = 0.21f, headY = 0.21f,
+                lShX = 0.28f, lShY = 0.31f, rShX = 0.14f, rShY = 0.31f,
+                lElX = 0.33f, lElY = 0.41f, rElX = 0.10f, rElY = 0.43f,
+                lWrX = 0.37f, lWrY = 0.45f, rWrX = 0.11f, rWrY = 0.54f,
+                lHipX = 0.26f, lHipY = 0.54f, rHipX = 0.16f, rHipY = 0.54f,
+                lKnX = 0.27f, lKnY = 0.72f, rKnX = 0.16f, rKnY = 0.72f,
+                lAnX = 0.28f, lAnY = 0.89f, rAnX = 0.15f, rAnY = 0.89f
+            ),
+            extraFigures = listOf(
+                buildPose(
+                    headX = 0.50f, headY = 0.16f,
+                    lShX = 0.58f, lShY = 0.27f, rShX = 0.42f, rShY = 0.27f,
+                    lElX = 0.65f, lElY = 0.34f, rElX = 0.35f, rElY = 0.34f,
+                    lWrX = 0.70f, lWrY = 0.36f, rWrX = 0.30f, rWrY = 0.36f,
+                    lHipX = 0.56f, lHipY = 0.52f, rHipX = 0.44f, rHipY = 0.52f,
+                    lKnX = 0.57f, lKnY = 0.71f, rKnX = 0.43f, rKnY = 0.71f,
+                    lAnX = 0.58f, lAnY = 0.89f, rAnX = 0.42f, rAnY = 0.89f
+                ),
+                buildPose(
+                    headX = 0.79f, headY = 0.21f,
+                    lShX = 0.86f, lShY = 0.31f, rShX = 0.72f, rShY = 0.31f,
+                    lElX = 0.90f, lElY = 0.43f, rElX = 0.67f, rElY = 0.41f,
+                    lWrX = 0.89f, lWrY = 0.54f, rWrX = 0.63f, rWrY = 0.45f,
+                    lHipX = 0.84f, lHipY = 0.54f, rHipX = 0.74f, rHipY = 0.54f,
+                    lKnX = 0.84f, lKnY = 0.72f, rKnX = 0.73f, rKnY = 0.72f,
+                    lAnX = 0.85f, lAnY = 0.89f, rAnX = 0.72f, rAnY = 0.89f
+                )
             ),
             expectedPeople = 3
         ),
@@ -860,15 +902,35 @@ object StarterPoses {
                 "Use a 5-second timer so the photographer can join in."
             ),
             landmarks = buildPose(
-                headX = 0.50f, headY = 0.19f,
-                lShX = 0.61f, lShY = 0.32f, rShX = 0.39f, rShY = 0.32f,
-                lElX = 0.73f, lElY = 0.27f, rElX = 0.27f, rElY = 0.27f,
-                lWrX = 0.78f, lWrY = 0.15f, rWrX = 0.22f, rWrY = 0.15f,
-                lHipX = 0.58f, lHipY = 0.62f, rHipX = 0.42f, rHipY = 0.62f,
-                lKnX = 0.58f, lKnY = 0.80f, rKnX = 0.42f, rKnY = 0.80f,
-                lAnX = 0.58f, lAnY = 0.94f, rAnX = 0.42f, rAnY = 0.94f, lowerVis = 0.4f
+                headX = 0.22f, headY = 0.24f,
+                lShX = 0.29f, lShY = 0.36f, rShX = 0.14f, rShY = 0.36f,
+                lElX = 0.34f, lElY = 0.46f, rElX = 0.08f, rElY = 0.30f,
+                lWrX = 0.39f, lWrY = 0.43f, rWrX = 0.06f, rWrY = 0.17f,
+                lHipX = 0.27f, lHipY = 0.64f, rHipX = 0.16f, rHipY = 0.64f,
+                lKnX = 0.27f, lKnY = 0.81f, rKnX = 0.16f, rKnY = 0.81f,
+                lAnX = 0.27f, lAnY = 0.94f, rAnX = 0.16f, rAnY = 0.94f, lowerVis = 0.4f
             ),
-            expectedPeople = 4
+            extraFigures = listOf(
+                buildPose(
+                    headX = 0.50f, headY = 0.20f,
+                    lShX = 0.58f, lShY = 0.32f, rShX = 0.42f, rShY = 0.32f,
+                    lElX = 0.66f, lElY = 0.26f, rElX = 0.34f, rElY = 0.26f,
+                    lWrX = 0.69f, lWrY = 0.14f, rWrX = 0.31f, rWrY = 0.14f,
+                    lHipX = 0.56f, lHipY = 0.61f, rHipX = 0.44f, rHipY = 0.61f,
+                    lKnX = 0.56f, lKnY = 0.80f, rKnX = 0.44f, rKnY = 0.80f,
+                    lAnX = 0.56f, lAnY = 0.94f, rAnX = 0.44f, rAnY = 0.94f, lowerVis = 0.4f
+                ),
+                buildPose(
+                    headX = 0.78f, headY = 0.24f,
+                    lShX = 0.86f, lShY = 0.36f, rShX = 0.71f, rShY = 0.36f,
+                    lElX = 0.92f, lElY = 0.30f, rElX = 0.66f, rElY = 0.46f,
+                    lWrX = 0.94f, lWrY = 0.17f, rWrX = 0.61f, rWrY = 0.43f,
+                    lHipX = 0.84f, lHipY = 0.64f, rHipX = 0.73f, rHipY = 0.64f,
+                    lKnX = 0.84f, lKnY = 0.81f, rKnX = 0.73f, rKnY = 0.81f,
+                    lAnX = 0.84f, lAnY = 0.94f, rAnX = 0.73f, rAnY = 0.94f, lowerVis = 0.4f
+                )
+            ),
+            expectedPeople = 3
         ),
 
         // 15. SELFIE

@@ -21,6 +21,7 @@ import com.example.domain.gallery.BestShotEvaluator
 import com.example.domain.matching.CameraPoseCapture
 import com.example.domain.matching.HumanPresenceTracker
 import com.example.domain.matching.HumanPresenceValidator
+import com.example.domain.matching.MultiPersonMatcher
 import com.example.domain.matching.PoseMatcher
 import com.example.domain.matching.PoseSnapshotResult
 import com.example.domain.model.AlignmentStage
@@ -146,8 +147,10 @@ class CameraViewModel(
 
     private val humanPresenceTracker = HumanPresenceTracker()
     private val poseMatcher = PoseMatcher()
+    private val multiPersonMatcher = MultiPersonMatcher()
     private val coachEngine = CoachEngine()
     private val autoCaptureController = AutoCaptureController()
+    private var activeAiMaxPoses: Int = 1
     private val gestureShutterDetector = GestureShutterDetector()
 
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -300,8 +303,18 @@ class CameraViewModel(
         _activeShotListId.value = null
     }
 
-    fun startAiPipeline(maxPoses: Int = if (_uiState.value.mode == CameraMode.GROUP) 4 else 1) {
+    private fun requiredMaxPoses(mode: CameraMode, pose: PoseDefinition?): Int {
+        return when {
+            pose != null && pose.isMultiPersonPose ->
+                pose.allFigures.size.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
+            mode == CameraMode.GROUP -> GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE
+            else -> 1
+        }
+    }
+
+    fun startAiPipeline(maxPoses: Int = requiredMaxPoses(_uiState.value.mode, _uiState.value.activePose)) {
         isAiActive = true
+        activeAiMaxPoses = maxPoses.coerceIn(1, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
         container.poseDetectorEngine.startThermalMonitoring { level ->
             _uiState.update {
                 it.copy(
@@ -313,7 +326,7 @@ class CameraViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(modelStatus = ModelStatus.Loading) }
             val status = container.poseDetectorEngine.initializeLive(
-                maxPoses = maxPoses,
+                maxPoses = activeAiMaxPoses,
                 onDetection = ::onPoseDetected,
                 onError = { msg ->
                     _uiState.update { it.copy(errorBanner = msg) }
@@ -450,6 +463,7 @@ class CameraViewModel(
                 container.voiceCoach.stop()
             }
             poseMatcher.resetSmoothing()
+            multiPersonMatcher.resetSmoothing()
             autoCaptureController.reset()
             gestureShutterDetector.reset()
             val hintCue = HumanPresenceValidator.noPersonHintCue(
@@ -525,7 +539,85 @@ class CameraViewModel(
 
         val localeTag = container.voiceCoach.effectiveLocaleTag.value
 
-        // Experimental multi-person tracking path (Group Mode only)
+        // Multi-person pose scoring path (Couple & Group poses with authored reference figures)
+        val activeMultiPose = state.activePose?.takeIf { it.isMultiPersonPose }
+        if (activeMultiPose != null) {
+            val mpEval = multiPersonMatcher.evaluate(
+                confirmedPoses = confirmedPoses,
+                referencePose = activeMultiPose,
+                isFrontCamera = state.useFrontCamera,
+                forceMirror = state.overlayTransform.mirrored,
+                lowLight = lowLight,
+                captureThresholdPercent = currentPrefs.autoThresholdPercent,
+                imageWidth = detection.imageWidth,
+                imageHeight = detection.imageHeight,
+                cropRect = cropRect,
+                localeTag = localeTag
+            )
+            val mp = mpEval.result
+            latestFramingCompleteness = mpEval.framingCompleteness
+
+            val mpMatchForCoach = PoseMatchResult(
+                alignmentScore = mp.overallPercent / 100f,
+                alignmentPercent = mp.overallPercent,
+                stage = when {
+                    mp.captureReady -> AlignmentStage.READY_TO_CAPTURE
+                    mp.detectedCount < mp.expectedCount -> AlignmentStage.LOW_CONFIDENCE
+                    mp.overallPercent >= 72 -> AlignmentStage.GOOD_ALIGNMENT
+                    mp.overallPercent >= 52 -> AlignmentStage.ALMOST_ALIGNED
+                    else -> AlignmentStage.GETTING_STARTED
+                },
+                recommendedCorrection = mp.statusMessage,
+                correctionCue = mp.statusCue,
+                captureReady = mp.captureReady,
+                lowLightWarning = lowLight
+            )
+            val coach = coachEngine.process(mpMatchForCoach, nowMs, localeTag = localeTag)
+            if (state.voiceEnabled && state.guidanceEnabled && coach.shouldSpeak && mp.detectedCount > 0) {
+                val spokenCue = if (mp.captureReady) CoachCue(CueId.VOICE_POSE_READY) else mp.statusCue
+                if (spokenCue != null && mp.statusMessage == CueLocalizer.format(spokenCue, localeTag)) {
+                    container.voiceCoach.speakCue(spokenCue)
+                } else {
+                    container.voiceCoach.speak(mp.statusMessage)
+                }
+            }
+
+            val saveDialogOpen = _savePoseState.value !is ImportPoseState.Idle
+            val autoTick = autoCaptureController.tick(
+                enabled = state.autoCaptureEnabled && !state.isCapturing && !countdownJobRunning && !saveDialogOpen && state.mode != CameraMode.GROUP,
+                captureReady = mp.captureReady,
+                stabilityDurationMs = (currentPrefs.autoStabilitySeconds * 1000f).toLong(),
+                nowMs = nowMs
+            )
+
+            _liveState.update {
+                it.copy(
+                    liveLandmarks = primaryPose,
+                    liveAllPoses = confirmedPoses,
+                    liveImageWidth = detection.imageWidth,
+                    liveImageHeight = detection.imageHeight,
+                    hasValidPerson = mp.detectedCount > 0,
+                    lastInferenceMs = detection.inferenceTimeMs,
+                    matchResult = mpMatchForCoach,
+                    warningJointIndices = emptySet(),
+                    coachInstruction = mp.statusMessage,
+                    multiPerson = mp,
+                    autoCaptureProgress = autoTick.progress,
+                    autoCaptureArmed = autoTick.isArmed,
+                    gestureHoldProgress = 0f,
+                    gestureHolding = false,
+                    gestureCoolingDown = false
+                )
+            }
+
+            if (autoTick.shouldCapture) {
+                gestureShutterDetector.onCaptureTriggered(nowMs)
+                viewModelScope.launch { performCapture(triggeredByAuto = true) }
+            }
+            return
+        }
+
+        // Experimental multi-person tracking path (Group Mode without a multi-figure pose)
         if (state.mode == CameraMode.GROUP) {
             val groupEval = GroupFramingEvaluator.evaluate(
                 confirmedPoses = confirmedPoses,
@@ -680,6 +772,7 @@ class CameraViewModel(
     private fun clearLiveDetection() {
         humanPresenceTracker.reset()
         poseMatcher.resetSmoothing()
+        multiPersonMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
         gestureShutterDetector.reset()
@@ -738,10 +831,11 @@ class CameraViewModel(
 
     fun selectPose(pose: PoseDefinition?) {
         poseMatcher.resetSmoothing()
+        multiPersonMatcher.resetSmoothing()
         coachEngine.reset()
         autoCaptureController.reset()
         gestureShutterDetector.reset()
-        val poseHasRaisedWrist = GestureShutterDetector.isRaisedWristPose(pose?.landmarks)
+        val poseHasRaisedWrist = pose?.allFigures?.any { GestureShutterDetector.isRaisedWristPose(it) } == true
         _uiState.update { state ->
             val nextExpected = if (pose != null && pose.expectedPeople >= 2) {
                 pose.expectedPeople.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
@@ -753,6 +847,10 @@ class CameraViewModel(
                 groupExpectedCount = nextExpected,
                 gestureDisabledByPose = poseHasRaisedWrist
             )
+        }
+        val neededMaxPoses = requiredMaxPoses(_uiState.value.mode, pose)
+        if (isAiActive && neededMaxPoses != activeAiMaxPoses) {
+            startAiPipeline(maxPoses = neededMaxPoses)
         }
         _liveState.update {
             it.copy(
@@ -853,7 +951,6 @@ class CameraViewModel(
     }
 
     fun setMode(mode: CameraMode) {
-        val prev = _uiState.value.mode
         clearLiveDetection()
         _uiState.update { state ->
             val nextTimer = if (mode == CameraMode.SELF && state.timerSeconds == 0) {
@@ -863,8 +960,9 @@ class CameraViewModel(
             }
             state.copy(mode = mode, timerSeconds = nextTimer, errorBanner = null)
         }
-        if ((prev == CameraMode.GROUP) != (mode == CameraMode.GROUP)) {
-            startAiPipeline(maxPoses = if (mode == CameraMode.GROUP) 4 else 1)
+        val neededMaxPoses = requiredMaxPoses(mode, _uiState.value.activePose)
+        if (isAiActive && neededMaxPoses != activeAiMaxPoses) {
+            startAiPipeline(maxPoses = neededMaxPoses)
         }
     }
 

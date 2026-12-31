@@ -40,19 +40,31 @@ object FrameGate {
     const val IN_FLIGHT_TIMEOUT_MS = 2500L
     const val THERMAL_MODERATE_FPS_CAP = 10
     const val THERMAL_FPS_CAP = 6
+    const val MULTI_PERSON_2_FPS_CAP = 12
+    const val MULTI_PERSON_3_PLUS_FPS_CAP = 9
 
     fun effectiveFps(performanceMode: PerformanceMode, thermallyThrottled: Boolean): Int {
         return effectiveFps(
             performanceMode = performanceMode,
-            thermalLevel = if (thermallyThrottled) ThermalLevel.SEVERE else ThermalLevel.NORMAL
+            thermalLevel = if (thermallyThrottled) ThermalLevel.SEVERE else ThermalLevel.NORMAL,
+            maxPoses = 1
         )
     }
 
-    fun effectiveFps(performanceMode: PerformanceMode, thermalLevel: ThermalLevel): Int {
-        return when (thermalLevel) {
+    fun effectiveFps(
+        performanceMode: PerformanceMode,
+        thermalLevel: ThermalLevel,
+        maxPoses: Int = 1
+    ): Int {
+        val thermalCapped = when (thermalLevel) {
             ThermalLevel.NORMAL -> performanceMode.targetFps
             ThermalLevel.MODERATE -> minOf(performanceMode.targetFps, THERMAL_MODERATE_FPS_CAP)
             ThermalLevel.SEVERE -> minOf(performanceMode.targetFps, THERMAL_FPS_CAP)
+        }
+        return when {
+            maxPoses >= 3 -> minOf(thermalCapped, MULTI_PERSON_3_PLUS_FPS_CAP)
+            maxPoses == 2 -> minOf(thermalCapped, MULTI_PERSON_2_FPS_CAP)
+            else -> thermalCapped
         }
     }
 
@@ -60,8 +72,12 @@ object FrameGate {
         return 1000L / effectiveFps(performanceMode, thermallyThrottled).coerceAtLeast(1)
     }
 
-    fun minIntervalMs(performanceMode: PerformanceMode, thermalLevel: ThermalLevel): Long {
-        return 1000L / effectiveFps(performanceMode, thermalLevel).coerceAtLeast(1)
+    fun minIntervalMs(
+        performanceMode: PerformanceMode,
+        thermalLevel: ThermalLevel,
+        maxPoses: Int = 1
+    ): Long {
+        return 1000L / effectiveFps(performanceMode, thermalLevel, maxPoses).coerceAtLeast(1)
     }
 
     fun canSubmitFrame(
@@ -78,7 +94,8 @@ object FrameGate {
             isInFlight = isInFlight,
             lastStartUptimeMs = lastStartUptimeMs,
             performanceMode = performanceMode,
-            thermalLevel = if (thermallyThrottled) ThermalLevel.SEVERE else ThermalLevel.NORMAL
+            thermalLevel = if (thermallyThrottled) ThermalLevel.SEVERE else ThermalLevel.NORMAL,
+            maxPoses = 1
         )
     }
 
@@ -88,9 +105,10 @@ object FrameGate {
         isInFlight: Boolean,
         lastStartUptimeMs: Long,
         performanceMode: PerformanceMode,
-        thermalLevel: ThermalLevel
+        thermalLevel: ThermalLevel,
+        maxPoses: Int = 1
     ): Boolean {
-        if (nowMs - lastSubmitMs < minIntervalMs(performanceMode, thermalLevel)) return false
+        if (nowMs - lastSubmitMs < minIntervalMs(performanceMode, thermalLevel, maxPoses)) return false
         if (isInFlight && nowMs - lastStartUptimeMs <= IN_FLIGHT_TIMEOUT_MS) return false
         return true
     }
@@ -288,7 +306,8 @@ class PoseDetectorEngine(
             isInFlight = isProcessingFrame.get(),
             lastStartUptimeMs = lastStartUptimeMs,
             performanceMode = performanceMode,
-            thermalLevel = thermalLevel
+            thermalLevel = thermalLevel,
+            maxPoses = activeMaxPoses
         )
     }
 
@@ -304,7 +323,7 @@ class PoseDetectorEngine(
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         if (liveLandmarker == null) return false
 
-        val minIntervalMs = FrameGate.minIntervalMs(performanceMode, thermalLevel)
+        val minIntervalMs = FrameGate.minIntervalMs(performanceMode, thermalLevel, activeMaxPoses)
         if (nowMs - lastFrameSubmitMs < minIntervalMs) {
             return false
         }

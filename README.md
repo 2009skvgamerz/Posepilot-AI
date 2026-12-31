@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/AI-MediaPipe%20on--device-0097A7" alt="MediaPipe on-device">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache License 2.0">
-  <img src="https://img.shields.io/badge/version-1.0.0%20full%20release-brightgreen" alt="Version 1.0.0 full release">
+  <img src="https://img.shields.io/badge/version-2.0.0-brightgreen" alt="Version 2.0.0">
 </p>
 
 <a id="agenda"></a>
@@ -66,10 +66,13 @@
 | Area | Detail |
 |---|---|
 | Guide overlay | Skeleton, silhouette or joint points; drag, resize, mirror and fade |
-| Auto-capture | Threshold 65–95% (default 82), hold 0.8–4.0 s (default 1.6) |
-| Timer | 3, 5, 10 s or custom up to 30 s |
-| Custom import | Applies EXIF rotation, checks for a person and detects full or upper-body framing |
-| Best shot | 3-shot burst ranked from the saved JPEGs: sharpness, exposure and framing |
+| Camera controls | Tap-to-focus, exposure slider (when supported), `4:3` / `16:9` / `1:1` mask + center crop, Quick Pose Carousel |
+| Auto-capture & gesture | Threshold 65–95% (default 82), hold 0.8–4.0 s (default 1.6); optional raised-wrist hand trigger (1.5 s hold, off for raised-wrist poses) |
+| Timer | 3, 5, 10 s or custom up to 30 s, cancellable mid-countdown |
+| Multi-person scoring | Left-to-right pairing, corner brackets, per-person `%` pills and one tip at a time for **Close Shoulder Lean (2)**, **Hand-in-Hand Lead (2)**, **Staggered Friends Triangle (3)** and **Celebration Huddle (3)** |
+| Save Pose & Shot Lists | Capture custom guides directly from the live camera; plan offline **Shot Lists** with progress tracking and **Reset shoot** (Room v2 migration from v1) |
+| Burst Picker & Compare | Collapse bursts by group ID, **Mark Best** transactionally, bulk-delete runner-ups, and compare photos side-by-side against the pose guide |
+| Multilingual voice | Offline cues in `en-US`, `en-GB`, `en-IN`, `ta-IN`, `hi-IN`, `es-ES`, `fr-FR` and `de-DE`, direct TTS voice-pack download launcher, and coordinated English text + voice fallback |
 | Appearance | Dark, light or system theme with three accent colours |
 
 </details>
@@ -230,10 +233,10 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 
 | Mode | What it does |
 |---|---|
-| Pose Coach | Live score and feedback against a reference pose |
+| Pose Coach | Live single- or multi-person score and feedback against a reference pose |
 | Photographer | Preview-aligned framing box, head and feet warnings, brightness, and a horizon level that handles a flat phone |
-| Self Timer | 5 s timer by default, countdown ring and ticks |
-| Group (experimental) | Choose 2–4 people; shows boxes and edge warnings, without pose scoring |
+| Self Timer | 5 s timer by default, countdown ring, ticks, cancel button, and optional raised-wrist gesture trigger |
+| Group (experimental) | For poses with authored figures, scores each person left-to-right; otherwise keeps framing-only 2–4 person boxes and edge warnings |
 
 </details>
 
@@ -258,7 +261,7 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 | Balanced (default) | 14 | 10 | 6 |
 | Battery Saver | 7 | 7 | 6 |
 
-These are upper limits, not guarantees. Thermal throttling needs Android 10 or newer. Inference uses the CPU for driver stability.
+These are upper limits, not guarantees. Multi-person scoring additionally caps frame rate at **12 FPS** (2 people) and **9 FPS** (3+ people) to stay cooler on budget phones. Thermal throttling needs Android 10 or newer. Inference uses the CPU for driver stability.
 
 </details>
 
@@ -277,7 +280,8 @@ These are upper limits, not guarantees. Thermal throttling needs Android 10 or n
 <details>
 <summary><b>Speaker notes</b></summary>
 
-- The manifest requests camera access, plus storage write access on Android 7–9 only, for gallery export.
+- The manifest requests camera access, plus storage write access on Android 7–9 only, for gallery export. No `INTERNET` permission is declared.
+- A `<queries>` entry for `TTS_SERVICE` lets Settings detect installed offline voices; network-required TTS voices are skipped so coaching works in Airplane Mode.
 - Photos stay in app-private storage until you export or share them.
 - The `photos/` folder is excluded from automatic cloud backup. Settings and the database are still backed up.
 
@@ -378,23 +382,23 @@ app/src/main/java/com/example/
 
 ### Testing
 
-The repository contains 53 unit and Robolectric tests. Before a release, also check on real phones:
+The repository contains 98 unit and Robolectric tests across 16 suites (including a Room v1 → v2 schema migration test). Before releasing v2.0.0, also check on real phones:
 
-- [ ] Everything works in Airplane Mode
-- [ ] Blankets, books and furniture show "No person detected"
-- [ ] Close-up, waist-up, sideways and full-body shots are tracked
-- [ ] Custom photo import keeps the right orientation
-- [ ] Front and rear framing boxes match the preview, and captures contain no overlays
-- [ ] Horizon level works in portrait, landscape and flat
-- [ ] Group mode and 3-shot burst run smoothly on budget hardware
-- [ ] Export works on Android 7–9 and on newer versions
+- [ ] Upgrade v1.0.0 → v2.0.0 (signed with the same persistent key): saved photos, custom poses, and favourites remain intact
+- [ ] Everything works in Airplane Mode, including offline voice coaching and countdown cues
+- [ ] Tap-to-focus, exposure slider, and `4:3` / `16:9` / `1:1` saved crops match the viewfinder mask on front and rear cameras
+- [ ] Raised-wrist gesture shutter stays off on raised-wrist poses (Sunbeam Reach, Celebration Huddle, Hand Frame Portrait, Dynamic Diagonal Reach)
+- [ ] Burst Picker marks only one best photo per burst and Compare hides cleanly when a pose is deleted
+- [ ] Live-camera Save Pose and Shot Lists work offline, including Reset shoot
+- [ ] Couple (2) and Group (3) poses track left-to-right on front and rear cameras without overheating
+- [ ] Language selector shows accurate Ready / Download status and opens Android TTS voice downloads
 
 ### Known limitations
 
-- Couple and group poses score one person only.
-- Voice coaching is English only.
+- Spoken coaching and short camera cues are localized in 6 base languages (`en`, `ta`, `hi`, `es`, `fr`, `de`); non-English phrasing still needs native-speaker review. Full app UI remains English.
+- Custom poses captured from the camera or imported from photos are single-person guides.
 - Previous CI APKs used temporary signing keys; the first install of the persistent-key APK needs a one-time reinstall (see the signing setup instructions).
-- Several camera, import and export behaviours still need verification on physical devices (see the checklist above).
+- Several camera, import, TTS voice-pack, and export behaviours still need verification on physical devices (see the checklist above).
 
 ### Contributing
 

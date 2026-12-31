@@ -212,8 +212,15 @@ data class PoseDefinition(
     val lastUsedAt: Long = 0L,
     val expectedPeople: Int = 1,
     val isMirroredAllowed: Boolean = true,
-    val tip: String = ""
-)
+    val tip: String = "",
+    val extraFigures: List<List<PoseLandmark>> = emptyList()
+) {
+    val allFigures: List<List<PoseLandmark>>
+        get() = if (extraFigures.isEmpty()) listOf(landmarks) else listOf(landmarks) + extraFigures
+
+    val isMultiPersonPose: Boolean
+        get() = extraFigures.isNotEmpty()
+}
 
 data class CapturedPhoto(
     val id: Long = 0L,
@@ -301,13 +308,28 @@ data class CompositionMetrics(
     val primaryTipCue: CoachCue? = null
 )
 
+data class PersonMatchEntry(
+    val slotIndex: Int,
+    val box: NormalizedRect,
+    val alignmentPercent: Int,
+    val stage: AlignmentStage,
+    val isClipped: Boolean,
+    val captureReady: Boolean,
+    val tip: String,
+    val tipCue: CoachCue? = null
+)
+
 data class MultiPersonResult(
     val detectedCount: Int = 0,
     val expectedCount: Int = 2,
     val boxes: List<NormalizedRect> = emptyList(),
     val clippedCount: Int = 0,
     val statusMessage: String = "Position everyone inside the frame.",
-    val statusCue: CoachCue? = null
+    val statusCue: CoachCue? = null,
+    val personMatches: List<PersonMatchEntry> = emptyList(),
+    val overallPercent: Int = 0,
+    val captureReady: Boolean = false,
+    val isMultiPoseScoring: Boolean = false
 )
 
 data class NormalizedRect(

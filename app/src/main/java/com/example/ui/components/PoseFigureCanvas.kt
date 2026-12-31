@@ -73,7 +73,8 @@ fun PoseFigureCanvas(
     imageHeight: Int = 0,
     isFrontCamera: Boolean = false,
     minVisibility: Float = HumanPresenceValidator.DEFAULT_MIN_CONFIDENCE,
-    scaleMode: PreviewScaleMode = PreviewScaleMode.FIT_CENTER
+    scaleMode: PreviewScaleMode = PreviewScaleMode.FIT_CENTER,
+    extraFigures: List<List<PoseLandmark>> = emptyList()
 ) {
     val torsoPath = remember { Path() }
     Canvas(modifier = modifier) {
@@ -114,34 +115,73 @@ fun PoseFigureCanvas(
 
         val scaleUnit = min(size.width, size.height) * if (isLiveMapped) 1f else transform.scale.coerceIn(0.5f, 2f)
 
-        when (style) {
-            OverlayStyle.SKELETON -> drawSkeletonStyle(
-                mapPt = mapPt,
-                color = color.copy(alpha = alpha),
-                jointColor = secondaryColor.copy(alpha = alpha),
-                scaleUnit = scaleUnit,
-                highlightedJoints = highlightedJoints,
-                warningJoints = warningJoints
-            )
+        val allFigures = if (extraFigures.isEmpty()) {
+            listOf(landmarks)
+        } else {
+            listOf(landmarks) + extraFigures
+        }
 
-            OverlayStyle.SILHOUETTE -> drawSilhouetteStyle(
-                mapPt = mapPt,
-                fillColor = color.copy(alpha = alpha * 0.28f),
-                strokeColor = color.copy(alpha = alpha * 0.92f),
-                scaleUnit = scaleUnit,
-                highlightedJoints = highlightedJoints,
-                warningJoints = warningJoints,
-                torsoPath = torsoPath
-            )
+        allFigures.forEachIndexed { figIndex, figLandmarks ->
+            if (figLandmarks.size < 33) return@forEachIndexed
+            val figMapPt: (Int) -> MappedPoint? = { idx ->
+                val lm = figLandmarks[idx]
+                if (isLiveMapped && HumanPresenceValidator.effectiveConfidence(lm) < minVisibility) {
+                    null
+                } else if (isLiveMapped) {
+                    CoordMapper.mapLandmarkToView(
+                        landmark = lm,
+                        imageWidth = imageWidth,
+                        imageHeight = imageHeight,
+                        viewWidth = size.width,
+                        viewHeight = size.height,
+                        isFrontCamera = isFrontCamera,
+                        scaleMode = scaleMode
+                    )
+                } else {
+                    CoordMapper.mapReferencePoseToViewport(
+                        landmark = lm,
+                        canvasWidth = size.width,
+                        canvasHeight = size.height,
+                        transform = transform,
+                        paddingFraction = paddingFraction
+                    )
+                }
+            }
+            val figAlpha = if (figIndex == 0) alpha else (alpha * 0.9f)
+            val figColor = color.copy(alpha = figAlpha)
+            val figSecondary = secondaryColor.copy(alpha = figAlpha)
+            val figHi = if (figIndex == 0) highlightedJoints else emptySet()
+            val figWarn = if (figIndex == 0) warningJoints else emptySet()
 
-            OverlayStyle.JOINT_POINT -> drawJointPointStyle(
-                mapPt = mapPt,
-                color = color.copy(alpha = alpha),
-                coreColor = secondaryColor.copy(alpha = alpha),
-                scaleUnit = scaleUnit,
-                highlightedJoints = highlightedJoints,
-                warningJoints = warningJoints
-            )
+            when (style) {
+                OverlayStyle.SKELETON -> drawSkeletonStyle(
+                    mapPt = figMapPt,
+                    color = figColor,
+                    jointColor = figSecondary,
+                    scaleUnit = scaleUnit,
+                    highlightedJoints = figHi,
+                    warningJoints = figWarn
+                )
+
+                OverlayStyle.SILHOUETTE -> drawSilhouetteStyle(
+                    mapPt = figMapPt,
+                    fillColor = color.copy(alpha = figAlpha * 0.28f),
+                    strokeColor = color.copy(alpha = figAlpha * 0.92f),
+                    scaleUnit = scaleUnit,
+                    highlightedJoints = figHi,
+                    warningJoints = figWarn,
+                    torsoPath = torsoPath
+                )
+
+                OverlayStyle.JOINT_POINT -> drawJointPointStyle(
+                    mapPt = figMapPt,
+                    color = figColor,
+                    coreColor = figSecondary,
+                    scaleUnit = scaleUnit,
+                    highlightedJoints = figHi,
+                    warningJoints = figWarn
+                )
+            }
         }
     }
 }

@@ -72,7 +72,10 @@ enum class CueId {
     GROUP_EDGE_CLIPPED,
     GROUP_LOW_LIGHT_COUNT,
     GROUP_COUNT_PARTIAL,
-    GROUP_ALL_FRAMED
+    GROUP_ALL_FRAMED,
+    MULTI_PERSON_PREFIX,
+    MULTI_PERSON_EDGE,
+    MULTI_ALL_READY
 }
 
 enum class CueSide {
@@ -84,7 +87,8 @@ data class CoachCue(
     val id: CueId,
     val side: CueSide? = null,
     val count: Int? = null,
-    val expected: Int? = null
+    val expected: Int? = null,
+    val person: Int? = null
 )
 
 data class SupportedSpeechLocale(
@@ -133,10 +137,12 @@ object CueLocalizer {
         val sideWord = localizeSide(cue.side ?: CueSide.LEFT, lang)
         val countVal = (cue.count ?: 0).toString()
         val expectedVal = (cue.expected ?: 0).toString()
+        val personVal = (cue.person ?: 1).toString()
         return template
             .replace("{side}", sideWord)
             .replace("{count}", countVal)
             .replace("{expected}", expectedVal)
+            .replace("{person}", personVal)
     }
 
     fun format(id: CueId, localeTag: String = DEFAULT_LOCALE_TAG): String =
@@ -247,7 +253,10 @@ object CueLocalizer {
         CueId.GROUP_EDGE_CLIPPED to "Someone is close to the frame edge — step back slightly.",
         CueId.GROUP_LOW_LIGHT_COUNT to "Low light — detected {count} of {expected} people. Add light or step closer.",
         CueId.GROUP_COUNT_PARTIAL to "Detected {count} of {expected} people. Move into frame.",
-        CueId.GROUP_ALL_FRAMED to "All {count} people framed clearly."
+        CueId.GROUP_ALL_FRAMED to "All {count} people framed clearly.",
+        CueId.MULTI_PERSON_PREFIX to "Person {person}: ",
+        CueId.MULTI_PERSON_EDGE to "Person {person} is close to the edge — step back slightly.",
+        CueId.MULTI_ALL_READY to "Everyone aligned — ready to capture."
     )
 
     private val TAMIL: Map<CueId, String> = mapOf(
@@ -313,7 +322,10 @@ object CueLocalizer {
         CueId.GROUP_EDGE_CLIPPED to "ஒருவர் விளிம்பிற்கு அருகில் உள்ளார் — சிறிது பின்னால் செல்லுங்கள்.",
         CueId.GROUP_LOW_LIGHT_COUNT to "குறைந்த வெளிச்சம் — {expected} பேரில் {count} பேர் தெரிகிறார்கள்.",
         CueId.GROUP_COUNT_PARTIAL to "{expected} பேரில் {count} பேர் தெரிகிறார்கள். சட்டத்திற்குள் வாருங்கள்.",
-        CueId.GROUP_ALL_FRAMED to "{count} பேரும் தெளிவாகச் சட்டத்தில் உள்ளனர்."
+        CueId.GROUP_ALL_FRAMED to "{count} பேரும் தெளிவாகச் சட்டத்தில் உள்ளனர்.",
+        CueId.MULTI_PERSON_PREFIX to "நபர் {person}: ",
+        CueId.MULTI_PERSON_EDGE to "நபர் {person} விளிம்பிற்கு அருகில் உள்ளார் — சிறிது பின்னால் செல்லுங்கள்.",
+        CueId.MULTI_ALL_READY to "அனைவரும் சீராக உள்ளனர் — படம் எடுக்கத் தயார்."
     )
 
     private val HINDI: Map<CueId, String> = mapOf(
@@ -379,7 +391,10 @@ object CueLocalizer {
         CueId.GROUP_EDGE_CLIPPED to "कोई किनारे के बहुत पास है — थोड़ा पीछे हटें।",
         CueId.GROUP_LOW_LIGHT_COUNT to "कम रोशनी — {expected} में से {count} लोग दिख रहे हैं।",
         CueId.GROUP_COUNT_PARTIAL to "{expected} में से {count} लोग दिख रहे हैं। फ़्रेम में आएँ।",
-        CueId.GROUP_ALL_FRAMED to "सभी {count} लोग साफ़ फ़्रेम में हैं।"
+        CueId.GROUP_ALL_FRAMED to "सभी {count} लोग साफ़ फ़्रेम में हैं।",
+        CueId.MULTI_PERSON_PREFIX to "व्यक्ति {person}: ",
+        CueId.MULTI_PERSON_EDGE to "व्यक्ति {person} किनारे के पास है — थोड़ा पीछे हटें।",
+        CueId.MULTI_ALL_READY to "सभी सही स्थिति में हैं — फ़ोटो लेने के लिए तैयार।"
     )
 
     private val SPANISH: Map<CueId, String> = mapOf(
@@ -445,7 +460,10 @@ object CueLocalizer {
         CueId.GROUP_EDGE_CLIPPED to "Alguien está cerca del borde — aléjate un poco.",
         CueId.GROUP_LOW_LIGHT_COUNT to "Poca luz — se detectan {count} de {expected} personas.",
         CueId.GROUP_COUNT_PARTIAL to "Detectadas {count} de {expected} personas. Entra en el encuadre.",
-        CueId.GROUP_ALL_FRAMED to "Las {count} personas están bien encuadradas."
+        CueId.GROUP_ALL_FRAMED to "Las {count} personas están bien encuadradas.",
+        CueId.MULTI_PERSON_PREFIX to "Persona {person}: ",
+        CueId.MULTI_PERSON_EDGE to "La persona {person} está cerca del borde — aléjate un poco.",
+        CueId.MULTI_ALL_READY to "Todos alineados — listo para capturar."
     )
 
     private val FRENCH: Map<CueId, String> = mapOf(
@@ -511,7 +529,10 @@ object CueLocalizer {
         CueId.GROUP_EDGE_CLIPPED to "Quelqu'un est près du bord — reculez un peu.",
         CueId.GROUP_LOW_LIGHT_COUNT to "Lumière faible — {count} sur {expected} personnes détectées.",
         CueId.GROUP_COUNT_PARTIAL to "{count} sur {expected} personnes détectées. Entrez dans le cadre.",
-        CueId.GROUP_ALL_FRAMED to "Les {count} personnes sont bien cadrées."
+        CueId.GROUP_ALL_FRAMED to "Les {count} personnes sont bien cadrées.",
+        CueId.MULTI_PERSON_PREFIX to "Personne {person} : ",
+        CueId.MULTI_PERSON_EDGE to "La personne {person} est près du bord — reculez un peu.",
+        CueId.MULTI_ALL_READY to "Tout le monde est aligné — prêt à capturer."
     )
 
     private val GERMAN: Map<CueId, String> = mapOf(
@@ -577,6 +598,9 @@ object CueLocalizer {
         CueId.GROUP_EDGE_CLIPPED to "Jemand ist nah am Bildrand — geh etwas zurück.",
         CueId.GROUP_LOW_LIGHT_COUNT to "Wenig Licht — {count} von {expected} Personen erkannt.",
         CueId.GROUP_COUNT_PARTIAL to "{count} von {expected} Personen erkannt. Ins Bild kommen.",
-        CueId.GROUP_ALL_FRAMED to "Alle {count} Personen klar im Bild."
+        CueId.GROUP_ALL_FRAMED to "Alle {count} Personen klar im Bild.",
+        CueId.MULTI_PERSON_PREFIX to "Person {person}: ",
+        CueId.MULTI_PERSON_EDGE to "Person {person} ist nah am Rand — geh etwas zurück.",
+        CueId.MULTI_ALL_READY to "Alle ausgerichtet — bereit zur Aufnahme."
     )
 }

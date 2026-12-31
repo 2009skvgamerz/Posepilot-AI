@@ -7,7 +7,7 @@ package com.example.core
 object AppConfig {
     const val APP_NAME = "PosePilot"
     const val APP_TAGLINE = "Pose Better. Capture Better."
-    const val APP_VERSION = "1.0.0"
+    const val APP_VERSION = "2.0.0"
 
     // Bundled offline MediaPipe Pose Landmarker Lite model metadata (verified at build time).
     const val POSE_MODEL_ASSET = "pose_landmarker_lite.task"

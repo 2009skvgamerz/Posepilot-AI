@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,10 +35,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -364,8 +368,9 @@ fun CameraScreen(
             )
         }
 
-        // 4. Live Detected Skeleton — isolated leaf collects liveState
-        if (state.guidanceEnabled && state.modelStatus is ModelStatus.Ready && state.mode != CameraMode.GROUP) {
+        // 4. Live Detected Skeleton — single-person poses only (multi-person uses clean corner brackets + pills)
+        val isMultiPose = activePose?.isMultiPersonPose == true
+        if (state.guidanceEnabled && state.modelStatus is ModelStatus.Ready && state.mode != CameraMode.GROUP && !isMultiPose) {
             LiveSkeletonOverlayLayer(
                 viewModel = viewModel,
                 isFrontCamera = state.useFrontCamera
@@ -383,12 +388,13 @@ fun CameraScreen(
             )
         }
 
-        // 6. Experimental Group Mode Bounding Boxes — isolated leaf collects liveState
-        if (state.mode == CameraMode.GROUP) {
+        // 6. Multi-Person & Group Bounding Boxes + Score Pills — isolated leaf collects liveState
+        if (state.mode == CameraMode.GROUP || isMultiPose) {
             GroupBoxesOverlayLayer(
                 viewModel = viewModel,
                 isFrontCamera = state.useFrontCamera,
-                aspectRatio = state.aspectRatio
+                aspectRatio = state.aspectRatio,
+                showScorePills = isMultiPose && state.guidanceEnabled
             )
         }
 
@@ -571,6 +577,7 @@ fun CameraScreen(
                     modelStatus = state.modelStatus,
                     guidanceEnabled = state.guidanceEnabled,
                     hasActivePose = state.activePose != null,
+                    isMultiPose = state.activePose?.isMultiPersonPose == true,
                     showAlignmentPercent = prefs.showAlignmentPercent
                 )
                 if (state.gestureShutterEnabled &&
@@ -594,7 +601,7 @@ fun CameraScreen(
                 )
             }
 
-            if (state.mode == CameraMode.GROUP) {
+            if (state.mode == CameraMode.GROUP && state.activePose?.isMultiPersonPose != true) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -857,7 +864,11 @@ fun CameraScreen(
 
             // Calm single-instruction coaching card — isolated leaf collects liveState
             if (state.guidanceEnabled) {
-                CoachingCueBanner(viewModel = viewModel, mode = state.mode)
+                CoachingCueBanner(
+                    viewModel = viewModel,
+                    mode = state.mode,
+                    isMultiPose = state.activePose?.isMultiPersonPose == true
+                )
             }
 
             // Quick Pose Carousel — scoped to active Shot List when shooting, otherwise full library
@@ -1082,14 +1093,16 @@ private fun ReferencePoseOverlayLayer(
     showWarnings: Boolean
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    val matchedColor = if (live.matchResult.captureReady) AlignmentReady else MaterialTheme.colorScheme.primary
+    val isReady = if (activePose.isMultiPersonPose) live.multiPerson.captureReady else live.matchResult.captureReady
+    val matchedColor = if (isReady) AlignmentReady else MaterialTheme.colorScheme.primary
     PoseFigureCanvas(
         landmarks = activePose.landmarks,
+        extraFigures = activePose.extraFigures,
         style = transform.style,
         color = matchedColor,
         secondaryColor = Color.White,
         transform = transform,
-        warningJoints = if (showWarnings) live.warningJointIndices else emptySet(),
+        warningJoints = if (showWarnings && !activePose.isMultiPersonPose) live.warningJointIndices else emptySet(),
         modifier = Modifier.fillMaxSize()
     )
 }
@@ -1140,46 +1153,97 @@ private fun PhotographerOverlayLayer(
 private fun GroupBoxesOverlayLayer(
     viewModel: CameraViewModel,
     isFrontCamera: Boolean,
-    aspectRatio: AspectRatioOption
+    aspectRatio: AspectRatioOption,
+    showScorePills: Boolean = false
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    val boxes = live.multiPerson.boxes
+    val mp = live.multiPerson
+    val boxes = mp.boxes
     if (!live.hasValidPerson || boxes.isEmpty() || live.liveImageWidth <= 0) return
     val imgW = live.liveImageWidth
     val imgH = live.liveImageHeight
     val cropRect = AspectRatioCropper.computeNormalizedCrop(imgW, imgH, aspectRatio)
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        boxes.forEach { box ->
-            val p1 = CoordMapper.mapLandmarkToView(
-                PoseLandmark(box.left, box.top), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
-            )
-            val p2 = CoordMapper.mapLandmarkToView(
-                PoseLandmark(box.right, box.bottom), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
-            )
-            val left = minOf(p1.x, p2.x)
-            val right = maxOf(p1.x, p2.x)
-            val top = minOf(p1.y, p2.y)
-            val bottom = maxOf(p1.y, p2.y)
-            val edgeWarn = GroupFramingEvaluator.isClipped(box, cropRect)
-            val boxColor = if (edgeWarn) AlignmentAlmost else AlignmentReady
-            val width = (right - left).coerceAtLeast(16f)
-            val height = (bottom - top).coerceAtLeast(16f)
-            drawRect(
-                color = boxColor.copy(alpha = 0.45f),
-                topLeft = Offset(left, top),
-                size = Size(width, height),
-                style = Stroke(width = 2.5f)
-            )
-            val corner = minOf(24f, width * 0.25f, height * 0.15f)
-            val stroke = 5f
-            drawLine(boxColor, Offset(left, top), Offset(left + corner, top), stroke)
-            drawLine(boxColor, Offset(left, top), Offset(left, top + corner), stroke)
-            drawLine(boxColor, Offset(right - corner, top), Offset(right, top), stroke)
-            drawLine(boxColor, Offset(right, top), Offset(right, top + corner), stroke)
-            drawLine(boxColor, Offset(left, bottom), Offset(left + corner, bottom), stroke)
-            drawLine(boxColor, Offset(left, bottom - corner), Offset(left, bottom), stroke)
-            drawLine(boxColor, Offset(right - corner, bottom), Offset(right, bottom), stroke)
-            drawLine(boxColor, Offset(right, bottom - corner), Offset(right, bottom), stroke)
+    val matchBySlot = mp.personMatches.associateBy { it.slotIndex }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val viewW = constraints.maxWidth.toFloat()
+        val viewH = constraints.maxHeight.toFloat()
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            boxes.forEachIndexed { idx, box ->
+                val p1 = CoordMapper.mapLandmarkToView(
+                    PoseLandmark(box.left, box.top), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
+                )
+                val p2 = CoordMapper.mapLandmarkToView(
+                    PoseLandmark(box.right, box.bottom), imgW, imgH, size.width, size.height, isFrontCamera, PreviewScaleMode.FIT_CENTER
+                )
+                val left = minOf(p1.x, p2.x)
+                val right = maxOf(p1.x, p2.x)
+                val top = minOf(p1.y, p2.y)
+                val bottom = maxOf(p1.y, p2.y)
+                val entry = matchBySlot[idx]
+                val edgeWarn = entry?.isClipped ?: GroupFramingEvaluator.isClipped(box, cropRect)
+                val boxColor = when {
+                    edgeWarn -> AlignmentWarning
+                    entry != null && entry.captureReady -> AlignmentReady
+                    entry != null -> AlignmentAlmost
+                    else -> AlignmentReady
+                }
+                val width = (right - left).coerceAtLeast(16f)
+                val height = (bottom - top).coerceAtLeast(16f)
+                drawRect(
+                    color = boxColor.copy(alpha = 0.40f),
+                    topLeft = Offset(left, top),
+                    size = Size(width, height),
+                    style = Stroke(width = 2.5f)
+                )
+                val corner = minOf(26f, width * 0.25f, height * 0.15f)
+                val stroke = 5.5f
+                drawLine(boxColor, Offset(left, top), Offset(left + corner, top), stroke)
+                drawLine(boxColor, Offset(left, top), Offset(left, top + corner), stroke)
+                drawLine(boxColor, Offset(right - corner, top), Offset(right, top), stroke)
+                drawLine(boxColor, Offset(right, top), Offset(right, top + corner), stroke)
+                drawLine(boxColor, Offset(left, bottom), Offset(left + corner, bottom), stroke)
+                drawLine(boxColor, Offset(left, bottom - corner), Offset(left, bottom), stroke)
+                drawLine(boxColor, Offset(right - corner, bottom), Offset(right, bottom), stroke)
+                drawLine(boxColor, Offset(right, bottom - corner), Offset(right, bottom), stroke)
+            }
+        }
+
+        if (showScorePills && viewW > 0f && viewH > 0f) {
+            mp.personMatches.forEach { entry ->
+                val p1 = CoordMapper.mapLandmarkToView(
+                    PoseLandmark(entry.box.left, entry.box.top), imgW, imgH, viewW, viewH, isFrontCamera, PreviewScaleMode.FIT_CENTER
+                )
+                val p2 = CoordMapper.mapLandmarkToView(
+                    PoseLandmark(entry.box.right, entry.box.bottom), imgW, imgH, viewW, viewH, isFrontCamera, PreviewScaleMode.FIT_CENTER
+                )
+                val boxLeft = minOf(p1.x, p2.x)
+                val boxTop = minOf(p1.y, p2.y)
+                val pillColor = when {
+                    entry.isClipped -> AlignmentWarning
+                    entry.captureReady -> AlignmentReady
+                    else -> AlignmentAlmost
+                }
+                val xPx = boxLeft.roundToInt().coerceIn(8, (viewW.roundToInt() - 120).coerceAtLeast(8))
+                val yPx = (boxTop.roundToInt() - 42).coerceAtLeast(16)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, pillColor.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .offset { IntOffset(xPx, yPx) }
+                        .testTag("person_score_pill_${entry.slotIndex + 1}")
+                ) {
+                    Text(
+                        text = "P${entry.slotIndex + 1} ${entry.alignmentPercent}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pillColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -1191,6 +1255,7 @@ private fun CameraLiveStatusBadge(
     modelStatus: ModelStatus,
     guidanceEnabled: Boolean,
     hasActivePose: Boolean,
+    isMultiPose: Boolean,
     showAlignmentPercent: Boolean
 ) {
     if (modelStatus is ModelStatus.Unavailable) {
@@ -1216,6 +1281,33 @@ private fun CameraLiveStatusBadge(
 
     val live by viewModel.liveState.collectAsStateWithLifecycle()
     when {
+        isMultiPose -> {
+            val mp = live.multiPerson
+            val badgeColor = when {
+                mp.captureReady -> AlignmentReady
+                mp.detectedCount < mp.expectedCount -> AlignmentAlmost
+                else -> Color.White
+            }
+            val label = when {
+                !live.hasValidPerson -> "0/${mp.expectedCount} in frame"
+                mp.detectedCount < mp.expectedCount -> "${mp.detectedCount}/${mp.expectedCount} in frame"
+                showAlignmentPercent -> "${mp.detectedCount}/${mp.expectedCount} • ${mp.overallPercent}%"
+                else -> if (mp.captureReady) "Ready to Capture" else "${mp.detectedCount}/${mp.expectedCount} aligned"
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                border = BorderStroke(1.dp, badgeColor.copy(alpha = if (mp.captureReady) 0.9f else 0.35f))
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeColor,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
         mode == CameraMode.GROUP -> {
             Surface(shape = RoundedCornerShape(999.dp), color = Color.Black.copy(alpha = 0.65f)) {
                 Text(
@@ -1291,12 +1383,14 @@ private fun AutoCaptureRingLayer(
 @Composable
 private fun CoachingCueBanner(
     viewModel: CameraViewModel,
-    mode: CameraMode
+    mode: CameraMode,
+    isMultiPose: Boolean = false
 ) {
     val live by viewModel.liveState.collectAsStateWithLifecycle()
-    val cue = when (mode) {
-        CameraMode.PHOTOGRAPHER -> live.composition.primaryTip
-        CameraMode.GROUP -> live.multiPerson.statusMessage
+    val cue = when {
+        isMultiPose -> live.multiPerson.statusMessage
+        mode == CameraMode.PHOTOGRAPHER -> live.composition.primaryTip
+        mode == CameraMode.GROUP -> live.multiPerson.statusMessage
         else -> live.coachInstruction
     }
     Surface(
