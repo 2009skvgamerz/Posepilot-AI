@@ -16,18 +16,18 @@
 <a id="agenda"></a>
 
 <p align="center">
-  <a href="#s1">How to use it</a> ·
-  <a href="#s2">Features</a> ·
-  <a href="#s3">First launch</a> ·
-  <a href="#s4">Inside the app</a> ·
-  <a href="#s5">Pose library</a> ·
+  <a href="#s1">How to use it</a> 路
+  <a href="#s2">Features</a> 路
+  <a href="#s3">First launch</a> 路
+  <a href="#s4">Inside the app</a> 路
+  <a href="#s5">Pose library</a> 路
   <a href="#s6">Pipeline</a><br>
-  <a href="#s7">Detection checks</a> ·
-  <a href="#s8">Scoring</a> ·
-  <a href="#s9">Camera modes</a> ·
-  <a href="#s10">Performance</a> ·
-  <a href="#s11">Privacy</a> ·
-  <a href="#s12">Get started</a> ·
+  <a href="#s7">Detection checks</a> 路
+  <a href="#s8">Scoring</a> 路
+  <a href="#s9">Camera modes</a> 路
+  <a href="#s10">Performance</a> 路
+  <a href="#s11">Privacy</a> 路
+  <a href="#s12">Get started</a> 路
   <a href="#appendix">Developer appendix</a>
 </p>
 
@@ -49,7 +49,7 @@
 </details>
 
 <p align="center">
-  <a href="#s0">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s2">Next ▶</a>
+  <a href="#s0">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s2">Next 鈻�</a>
 </p>
 
 ---
@@ -57,7 +57,7 @@
 <a id="s2"></a>
 
 <p align="center">
-  <img src="docs/slide-02-features.svg" alt="Features: live coaching, 36 poses, custom poses, hands-free capture, photographer assist, group framing, voice guidance and a private gallery." width="100%">
+  <img src="docs/slide-02-features.svg" alt="Features: live coaching, 36 poses, custom poses, hands-free capture, camera controls, couple and group scoring, voice guidance in 6 languages, private gallery, Shot Lists and photographer assist." width="100%">
 </p>
 
 <details>
@@ -67,7 +67,7 @@
 |---|---|
 | Guide overlay | Skeleton, silhouette or joint points; drag, resize, mirror and fade |
 | Camera controls | Tap-to-focus, exposure slider (when supported), `4:3` / `16:9` / `1:1` mask + center crop, Quick Pose Carousel |
-| Auto-capture & gesture | Threshold 65–95% (default 82), hold 0.8–4.0 s (default 1.6); optional raised-wrist hand trigger (1.5 s hold, off for raised-wrist poses) |
+| Auto-capture & gesture | Threshold 65鈥�95% (default 82), hold 0.8鈥�4.0 s (default 1.6); optional raised-wrist hand trigger (1.5 s hold, off for raised-wrist poses) |
 | Timer | 3, 5, 10 s or custom up to 30 s, cancellable mid-countdown |
 | Multi-person scoring | Left-to-right pairing, corner brackets, per-person `%` pills and one tip at a time for **Close Shoulder Lean (2)**, **Hand-in-Hand Lead (2)**, **Staggered Friends Triangle (3)** and **Celebration Huddle (3)** |
 | Save Pose & Shot Lists | Capture custom guides directly from the live camera; plan offline **Shot Lists** with progress tracking and **Reset shoot** (Room v2 migration from v1) |
@@ -78,7 +78,7 @@
 </details>
 
 <p align="center">
-  <a href="#s1">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s3">Next ▶</a>
+  <a href="#s1">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s3">Next 鈻�</a>
 </p>
 
 ---
@@ -97,7 +97,7 @@ A three-screen introduction covers pose discovery, live guidance and capture. It
 </details>
 
 <p align="center">
-  <a href="#s2">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s4">Next ▶</a>
+  <a href="#s2">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s4">Next 鈻�</a>
 </p>
 
 ---
@@ -116,7 +116,7 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 </details>
 
 <p align="center">
-  <a href="#s3">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s5">Next ▶</a>
+  <a href="#s3">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s5">Next 鈻�</a>
 </p>
 
 ---
@@ -154,7 +154,7 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 </details>
 
 <p align="center">
-  <a href="#s4">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s6">Next ▶</a>
+  <a href="#s4">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s6">Next 鈻�</a>
 </p>
 
 ---
@@ -175,7 +175,7 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 </details>
 
 <p align="center">
-  <a href="#s5">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s7">Next ▶</a>
+  <a href="#s5">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s7">Next 鈻�</a>
 </p>
 
 ---
@@ -189,14 +189,14 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 <details>
 <summary><b>Speaker notes</b></summary>
 
-- A landmark counts only if `min(visibility, presence) ≥ 0.55`.
+- A landmark counts only if `min(visibility, presence) 鈮� 0.55`.
 - Mean confidence must reach 0.62, or 0.68 on the close-up head-and-shoulders path.
 - Three consecutive frames are needed (two at 7 FPS or lower). The skeleton clears as soon as tracking is lost.
 
 </details>
 
 <p align="center">
-  <a href="#s6">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s8">Next ▶</a>
+  <a href="#s6">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s8">Next 鈻�</a>
 </p>
 
 ---
@@ -217,7 +217,7 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 </details>
 
 <p align="center">
-  <a href="#s7">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s9">Next ▶</a>
+  <a href="#s7">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s9">Next 鈻�</a>
 </p>
 
 ---
@@ -225,7 +225,7 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 <a id="s9"></a>
 
 <p align="center">
-  <img src="docs/slide-09-modes.svg" alt="Camera modes: Pose Coach, Photographer, Self Timer and experimental Group mode." width="100%">
+  <img src="docs/slide-09-modes.svg" alt="Camera modes: Pose Coach, Photographer, Self Timer, and experimental Group mode that scores authored poses or checks framing." width="100%">
 </p>
 
 <details>
@@ -236,12 +236,12 @@ Home brings together the camera, favourites, recents, custom poses, the gallery 
 | Pose Coach | Live single- or multi-person score and feedback against a reference pose |
 | Photographer | Preview-aligned framing box, head and feet warnings, brightness, and a horizon level that handles a flat phone |
 | Self Timer | 5 s timer by default, countdown ring, ticks, cancel button, and optional raised-wrist gesture trigger |
-| Group (experimental) | For poses with authored figures, scores each person left-to-right; otherwise keeps framing-only 2–4 person boxes and edge warnings |
+| Group (experimental) | For poses with authored figures, scores each person left-to-right; otherwise keeps framing-only 2鈥�4 person boxes and edge warnings |
 
 </details>
 
 <p align="center">
-  <a href="#s8">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s10">Next ▶</a>
+  <a href="#s8">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s10">Next 鈻�</a>
 </p>
 
 ---
@@ -266,7 +266,7 @@ These are upper limits, not guarantees. Multi-person scoring additionally caps f
 </details>
 
 <p align="center">
-  <a href="#s9">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s11">Next ▶</a>
+  <a href="#s9">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s11">Next 鈻�</a>
 </p>
 
 ---
@@ -280,7 +280,7 @@ These are upper limits, not guarantees. Multi-person scoring additionally caps f
 <details>
 <summary><b>Speaker notes</b></summary>
 
-- The manifest requests camera access, plus storage write access on Android 7–9 only, for gallery export. No `INTERNET` permission is declared.
+- The manifest requests camera access, plus storage write access on Android 7鈥�9 only, for gallery export. No `INTERNET` permission is declared.
 - A `<queries>` entry for `TTS_SERVICE` lets Settings detect installed offline voices; network-required TTS voices are skipped so coaching works in Airplane Mode.
 - Photos stay in app-private storage until you export or share them.
 - The `photos/` folder is excluded from automatic cloud backup. Settings and the database are still backed up.
@@ -288,7 +288,7 @@ These are upper limits, not guarantees. Multi-person scoring additionally caps f
 </details>
 
 <p align="center">
-  <a href="#s10">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s12">Next ▶</a>
+  <a href="#s10">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s12">Next 鈻�</a>
 </p>
 
 ---
@@ -300,7 +300,7 @@ These are upper limits, not guarantees. Multi-person scoring additionally caps f
 </p>
 
 <p align="center">
-  <a href="#s11">◀ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s0">Start again ↑</a>
+  <a href="#s11">鈼€ Previous</a> &nbsp;&nbsp; <a href="#agenda">Agenda</a> &nbsp;&nbsp; <a href="#s0">Start again 鈫�</a>
 </p>
 
 ---
@@ -316,7 +316,7 @@ These are upper limits, not guarantees. Multi-person scoring additionally caps f
 3. Launch PosePilot and grant camera access.
 
 > [!IMPORTANT]
-> Older APKs were signed with temporary runner-generated keys. The first APK built with the persistent signing key requires a one-time uninstall; export your photos **before** uninstalling, because this deletes the in-app gallery. After that transition, updates install normally when the signing certificate matches and the new `versionCode` is higher.
+> Upgrading from **1.0.0** needs a one-time uninstall, because it was signed with a temporary key. Export your photos first: uninstalling deletes the in-app gallery, custom poses and favourites. From **2.0.0** onwards, updates install normally.
 
 ### Build from source
 
@@ -347,7 +347,7 @@ Set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, with a key alias of `u
 
 ### Publish an APK
 
-Open **Actions → Build and publish APK → Run workflow**. Leave `release_tag` empty for a downloadable artifact. With a tag, the workflow builds **the code at that tag** and attaches the APK to its release, so tag the commit you want to ship.
+Open **Actions 鈫� Build and publish APK 鈫� Run workflow**. Leave `release_tag` empty for a downloadable artifact. With a tag, the workflow builds **the code at that tag** and attaches the APK to its release, so tag the commit you want to ship.
 
 Configure the persistent signing key and GitHub Actions settings once by following [Android APK signing setup](docs/android-apk-signing.md). The workflow keeps the existing `posepilot-debug-apk` artifact and verifies the APK's signer on every build.
 
@@ -355,18 +355,18 @@ Configure the persistent signing key and GitHub Actions settings once by followi
 
 ```text
 app/src/main/java/com/example/
-├── ai/          Detector engine, model verification, voice coach
-├── camera/      CameraX preview, capture and analysis
-├── core/        App configuration and dependency container
-├── data/        Room, DataStore, repositories, starter poses
-├── domain/
-│   ├── coaching/        Instructions and auto-capture
-│   ├── gallery/         Best-shot scoring
-│   ├── matching/        Validation, matching, coordinate mapping
-│   ├── model/           Shared models
-│   ├── photography/     Composition, horizon, group framing
-│   └── recommendation/  Pose suggestions
-└── ui/          Compose screens, components, theme, ViewModels
+鈹溾攢鈹€ ai/          Detector engine, model verification, voice coach
+鈹溾攢鈹€ camera/      CameraX preview, capture and analysis
+鈹溾攢鈹€ core/        App configuration and dependency container
+鈹溾攢鈹€ data/        Room, DataStore, repositories, starter poses
+鈹溾攢鈹€ domain/
+鈹�   鈹溾攢鈹€ coaching/        Instructions and auto-capture
+鈹�   鈹溾攢鈹€ gallery/         Best-shot scoring
+鈹�   鈹溾攢鈹€ matching/        Validation, matching, coordinate mapping
+鈹�   鈹溾攢鈹€ model/           Shared models
+鈹�   鈹溾攢鈹€ photography/     Composition, horizon, group framing
+鈹�   鈹斺攢鈹€ recommendation/  Pose suggestions
+鈹斺攢鈹€ ui/          Compose screens, components, theme, ViewModels
 ```
 
 ### Tech stack
@@ -382,9 +382,9 @@ app/src/main/java/com/example/
 
 ### Testing
 
-The repository contains 98 unit and Robolectric tests across 16 suites (including a Room v1 → v2 schema migration test). Before releasing v2.0.0, also check on real phones:
+The repository contains 98 unit and Robolectric tests across 16 suites (including a Room v1 鈫� v2 schema migration test). Before each release, also check on real phones:
 
-- [ ] Upgrade v1.0.0 → v2.0.0 (signed with the same persistent key): saved photos, custom poses, and favourites remain intact
+- [ ] Installing over the previous release keeps photos, custom poses, favourites and Shot Lists
 - [ ] Everything works in Airplane Mode, including offline voice coaching and countdown cues
 - [ ] Tap-to-focus, exposure slider, and `4:3` / `16:9` / `1:1` saved crops match the viewfinder mask on front and rear cameras
 - [ ] Raised-wrist gesture shutter stays off on raised-wrist poses (Sunbeam Reach, Celebration Huddle, Hand Frame Portrait, Dynamic Diagonal Reach)
@@ -397,7 +397,7 @@ The repository contains 98 unit and Robolectric tests across 16 suites (includin
 
 - Spoken coaching and short camera cues are localized in 6 base languages (`en`, `ta`, `hi`, `es`, `fr`, `de`); non-English phrasing still needs native-speaker review. Full app UI remains English.
 - Custom poses captured from the camera or imported from photos are single-person guides.
-- Previous CI APKs used temporary signing keys; the first install of the persistent-key APK needs a one-time reinstall (see the signing setup instructions).
+- Version 1.0.0 was signed with a temporary key, so upgrading from it needs a one-time reinstall.
 - Several camera, import, TTS voice-pack, and export behaviours still need verification on physical devices (see the checklist above).
 
 ### Contributing
@@ -406,5 +406,5 @@ Issues and pull requests are welcome. Run the tests first, and do not attach pho
 
 ### License
 
-Copyright 2026 Keerthivasan. Licensed under the [Apache License 2.0](LICENSE).
+Copyright 2026 Keerthivasan. Licensed under the [Apache License 2.0](LICENSE). Bundled fonts and other components are listed in [third-party notices](THIRD_PARTY_NOTICES.md).
 
