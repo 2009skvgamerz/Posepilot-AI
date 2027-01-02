@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AdaptiveFpsGovernor
 import com.example.ai.FrameGate
 import com.example.ai.LivePoseDetection
 import com.example.ai.ThermalLevel
@@ -92,6 +93,8 @@ data class CameraUiState(
     val modelStatus: ModelStatus = ModelStatus.Loading,
     val isThermallyThrottled: Boolean = false,
     val thermalLevel: ThermalLevel = ThermalLevel.NORMAL,
+    val isLiteSpeedActive: Boolean = false,
+    val effectiveTargetFps: Int = 14,
     val lastCapturedPath: String? = null,
     val errorBanner: String? = null,
     val successToast: String? = null,
@@ -150,6 +153,7 @@ class CameraViewModel(
     private val multiPersonMatcher = MultiPersonMatcher()
     private val coachEngine = CoachEngine()
     private val autoCaptureController = AutoCaptureController()
+    private val adaptiveFpsGovernor = AdaptiveFpsGovernor()
     private var activeAiMaxPoses: Int = 1
     private val gestureShutterDetector = GestureShutterDetector()
 
@@ -254,8 +258,32 @@ class CameraViewModel(
         container.voiceCoach.applyConfig(
             localeTag = prefs.speechLanguageTag,
             rate = prefs.speechRate,
-            volume = prefs.speechVolume
+            volume = prefs.speechVolume,
+            initIfNeeded = prefs.voiceEnabled
         )
+        syncAdaptiveBudget(nowMs = android.os.SystemClock.uptimeMillis())
+    }
+
+    private fun syncAdaptiveBudget(nowMs: Long = android.os.SystemClock.uptimeMillis()): Int {
+        val snap = adaptiveFpsGovernor.evaluate(
+            performanceMode = currentPrefs.performanceMode,
+            thermalLevel = container.poseDetectorEngine.thermalLevel,
+            maxPoses = activeAiMaxPoses,
+            adaptiveEnabled = currentPrefs.adaptivePerformanceEnabled,
+            liteResolutionRequested = currentPrefs.liteAnalysisResolution,
+            nowMs = nowMs
+        )
+        cameraManager.updateAnalysisMaxDim(snap.recommendedMaxDim)
+        val prev = _uiState.value
+        if (prev.isLiteSpeedActive != snap.isLiteSpeedActive || prev.effectiveTargetFps != snap.effectiveFps) {
+            _uiState.update {
+                it.copy(
+                    isLiteSpeedActive = snap.isLiteSpeedActive,
+                    effectiveTargetFps = snap.effectiveFps
+                )
+            }
+        }
+        return snap.effectiveFps
     }
 
     fun updateAvailablePoses(allPoses: List<PoseDefinition>) {
@@ -322,6 +350,7 @@ class CameraViewModel(
                     isThermallyThrottled = level != ThermalLevel.NORMAL
                 )
             }
+            syncAdaptiveBudget(android.os.SystemClock.uptimeMillis())
         }
         viewModelScope.launch {
             _uiState.update { it.copy(modelStatus = ModelStatus.Loading) }
@@ -353,6 +382,7 @@ class CameraViewModel(
         container.poseDetectorEngine.stopThermalMonitoring()
         container.poseDetectorEngine.closeLive()
         container.voiceCoach.stop()
+        adaptiveFpsGovernor.reset()
         clearLiveDetection()
     }
 
@@ -362,9 +392,11 @@ class CameraViewModel(
     fun shouldAnalyzeFrame(nowMs: Long): Boolean {
         if (!isAiActive) return false
         if (_uiState.value.modelStatus !is ModelStatus.Ready) return false
+        val targetFps = syncAdaptiveBudget(nowMs)
         return container.poseDetectorEngine.canAcceptFrame(
             performanceMode = currentPrefs.performanceMode,
-            nowMs = nowMs
+            nowMs = nowMs,
+            fpsOverride = targetFps
         )
     }
 
@@ -401,9 +433,14 @@ class CameraViewModel(
         latestLuminance = frame.meanLuminance
         if (!isAiActive) return false
         if (_uiState.value.modelStatus !is ModelStatus.Ready) return false
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        val targetFps = syncAdaptiveBudget(nowMs)
         return container.poseDetectorEngine.detectLiveAsync(
             bitmap = frame.bitmap,
-            performanceMode = currentPrefs.performanceMode
+            performanceMode = currentPrefs.performanceMode,
+            nowMs = nowMs,
+            fpsOverride = targetFps,
+            onReleaseBitmap = frame.release
         )
     }
 
@@ -448,11 +485,9 @@ class CameraViewModel(
         val expected = state.groupExpectedCount.coerceIn(2, GroupFramingEvaluator.MAX_SUPPORTED_PEOPLE)
 
         // Validate every detected candidate before adaptive temporal confirmation across all camera modes.
+        adaptiveFpsGovernor.recordInference(detection.inferenceTimeMs, android.os.SystemClock.uptimeMillis())
+        val effectiveFps = syncAdaptiveBudget(android.os.SystemClock.uptimeMillis())
         val validPoses = HumanPresenceValidator.filterValidPoses(detection.poses)
-        val effectiveFps = FrameGate.effectiveFps(
-            performanceMode = currentPrefs.performanceMode,
-            thermalLevel = container.poseDetectorEngine.thermalLevel
-        )
         val confirmFrames = FrameGate.confirmFramesForFps(effectiveFps)
         val confirmedPoses = humanPresenceTracker.update(validPoses, confirmFrames)
 
@@ -968,7 +1003,18 @@ class CameraViewModel(
 
     fun toggleGrid() { _uiState.update { it.copy(showGrid = !it.showGrid) } }
     fun toggleGuidance() { _uiState.update { it.copy(guidanceEnabled = !it.guidanceEnabled) } }
-    fun toggleVoice() { _uiState.update { it.copy(voiceEnabled = !it.voiceEnabled) } }
+    fun toggleVoice() {
+        val next = !_uiState.value.voiceEnabled
+        if (next) {
+            container.voiceCoach.applyConfig(
+                localeTag = currentPrefs.speechLanguageTag,
+                rate = currentPrefs.speechRate,
+                volume = currentPrefs.speechVolume,
+                initIfNeeded = true
+            )
+        }
+        _uiState.update { it.copy(voiceEnabled = next) }
+    }
     fun toggleAutoCapture() {
         autoCaptureController.reset()
         _uiState.update { it.copy(autoCaptureEnabled = !it.autoCaptureEnabled) }

@@ -89,12 +89,15 @@ jobs:
           echo "ANDROID_SIGNING_CERT_SHA256=$ACTUAL_CERT_SHA256" >> "$GITHUB_ENV"
           echo "Verified signing certificate SHA-256: $ACTUAL_CERT_SHA256"
 
-      - name: Build debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Build release APK (R8)
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Sign APK with persistent key
         env:
-          APK_PATH: app/build/outputs/apk/debug/app-debug.apk
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
@@ -106,7 +109,7 @@ jobs:
             exit 1
           fi
           echo "APKSIGNER=$APKSIGNER" >> "$GITHUB_ENV"
-          SIGNED_APK="$RUNNER_TEMP/app-debug-signed.apk"
+          SIGNED_APK="$RUNNER_TEMP/app-release-signed.apk"
           "$APKSIGNER" sign \
             --ks "$KEYSTORE_PATH" \
             --ks-type PKCS12 \
@@ -120,7 +123,7 @@ jobs:
 
       - name: Verify APK signing certificate
         env:
-          APK_PATH: app/build/outputs/apk/debug/app-debug.apk
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
         run: |
           "$APKSIGNER" verify --print-certs "$APK_PATH"
           APK_CERT_SHA256="$("$APKSIGNER" verify --print-certs "$APK_PATH" |
@@ -138,8 +141,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
-          name: posepilot-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: posepilot-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload APK to release
@@ -147,4 +150,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: gh release upload "$RELEASE_TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
+        run: gh release upload "$RELEASE_TAG" app/build/outputs/apk/release/app-release.apk --clobber

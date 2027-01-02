@@ -18,6 +18,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 data class LivePoseDetection(
     val poses: List<List<PoseLandmark>>,
@@ -156,6 +157,8 @@ class PoseDetectorEngine(
     @Volatile
     private var lastBitmapRef: Bitmap? = null
 
+    private val pendingBitmapRelease = AtomicReference<(() -> Unit)?>(null)
+
     @Volatile
     var thermalLevel: ThermalLevel = ThermalLevel.NORMAL
         private set
@@ -267,13 +270,15 @@ class PoseDetectorEngine(
                                 )
                             )
                         } finally {
-                            // Clear GC hold and allow next frame only after MediaPipe completes this one.
+                            // Clear GC hold and return any pooled bitmap slot strictly after MediaPipe reads it.
                             lastBitmapRef = null
+                            pendingBitmapRelease.getAndSet(null)?.invoke()
                             isProcessingFrame.set(false)
                         }
                     }
                     .setErrorListener { e ->
                         lastBitmapRef = null
+                        pendingBitmapRelease.getAndSet(null)?.invoke()
                         isProcessingFrame.set(false)
                         onErrorCallback?.invoke(e.message ?: "Pose detection frame error")
                     }
@@ -297,33 +302,39 @@ class PoseDetectorEngine(
      */
     fun canAcceptFrame(
         performanceMode: PerformanceMode,
-        nowMs: Long = SystemClock.uptimeMillis()
+        nowMs: Long = SystemClock.uptimeMillis(),
+        fpsOverride: Int? = null
     ): Boolean {
         if (liveLandmarker == null) return false
-        return FrameGate.canSubmitFrame(
-            nowMs = nowMs,
-            lastSubmitMs = lastFrameSubmitMs,
-            isInFlight = isProcessingFrame.get(),
-            lastStartUptimeMs = lastStartUptimeMs,
-            performanceMode = performanceMode,
-            thermalLevel = thermalLevel,
-            maxPoses = activeMaxPoses
-        )
+        val targetFps = fpsOverride?.coerceAtLeast(1)
+            ?: FrameGate.effectiveFps(performanceMode, thermalLevel, activeMaxPoses)
+        val minIntervalMs = 1000L / targetFps
+        if (nowMs - lastFrameSubmitMs < minIntervalMs) return false
+        if (isProcessingFrame.get() && nowMs - lastStartUptimeMs <= FrameGate.IN_FLIGHT_TIMEOUT_MS) return false
+        return true
     }
 
     /**
      * Thread-safely submits a frame respecting target FPS, thermal throttling,
      * single in-flight backpressure, and strictly monotonic timestamps.
+     *
+     * When [onReleaseBitmap] is provided, it is guaranteed to be invoked exactly once
+     * after MediaPipe finishes reading the frame (or immediately on failure/close),
+     * ONLY when this function returns true.
      */
     fun detectLiveAsync(
         bitmap: Bitmap,
         performanceMode: PerformanceMode,
-        nowMs: Long = SystemClock.uptimeMillis()
+        nowMs: Long = SystemClock.uptimeMillis(),
+        fpsOverride: Int? = null,
+        onReleaseBitmap: (() -> Unit)? = null
     ): Boolean {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         if (liveLandmarker == null) return false
 
-        val minIntervalMs = FrameGate.minIntervalMs(performanceMode, thermalLevel, activeMaxPoses)
+        val targetFps = fpsOverride?.coerceAtLeast(1)
+            ?: FrameGate.effectiveFps(performanceMode, thermalLevel, activeMaxPoses)
+        val minIntervalMs = 1000L / targetFps
         if (nowMs - lastFrameSubmitMs < minIntervalMs) {
             return false
         }
@@ -332,6 +343,7 @@ class PoseDetectorEngine(
         // Failsafe reset after 2500ms in case a callback is ever dropped on teardown.
         if (!isProcessingFrame.compareAndSet(false, true)) {
             if (nowMs - lastStartUptimeMs > FrameGate.IN_FLIGHT_TIMEOUT_MS) {
+                pendingBitmapRelease.getAndSet(null)?.invoke()
                 isProcessingFrame.set(false)
             }
             return false
@@ -361,6 +373,18 @@ class PoseDetectorEngine(
             lastFrameSubmitMs = monotonicTs
             lastStartUptimeMs = nowMs
             lastBitmapRef = safeBitmap
+            pendingBitmapRelease.getAndSet(
+                if (onReleaseBitmap != null) {
+                    {
+                        if (createdCopy && !safeBitmap.isRecycled) safeBitmap.recycle()
+                        onReleaseBitmap()
+                    }
+                } else {
+                    if (createdCopy) {
+                        { if (!safeBitmap.isRecycled) safeBitmap.recycle() }
+                    } else null
+                }
+            )?.invoke()
 
             return runCatching {
                 val mpImage = BitmapImageBuilder(safeBitmap).build()
@@ -368,8 +392,8 @@ class PoseDetectorEngine(
                 true
             }.getOrElse { e ->
                 lastBitmapRef = null
+                pendingBitmapRelease.getAndSet(null)?.invoke()
                 isProcessingFrame.set(false)
-                if (createdCopy && !safeBitmap.isRecycled) safeBitmap.recycle()
                 onErrorCallback?.invoke(e.message ?: "Unable to analyze frame")
                 false
             }
@@ -444,5 +468,7 @@ class PoseDetectorEngine(
         if (old != null) {
             runCatching { old.close() }
         }
+        // Release pooled bitmap strictly AFTER landmarker.close() so native JNI cannot read freed pixels.
+        pendingBitmapRelease.getAndSet(null)?.invoke()
     }
 }

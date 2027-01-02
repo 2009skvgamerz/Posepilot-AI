@@ -96,7 +96,12 @@ object OfflineVoiceSelector {
  */
 class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
 
-    private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
+    private val appContext = context.applicationContext
+    @Volatile
+    private var tts: TextToSpeech? = null
+    @Volatile
+    private var initRequested = false
+    @Volatile
     private var ready = false
     private var currentLocaleTag = CueLocalizer.DEFAULT_LOCALE_TAG
     private var currentRate = 1.0f
@@ -116,12 +121,25 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
     private val _effectiveLocaleTag = MutableStateFlow(CueLocalizer.DEFAULT_LOCALE_TAG)
     val effectiveLocaleTag: StateFlow<String> = _effectiveLocaleTag.asStateFlow()
 
+    @Synchronized
+    fun ensureInitialized() {
+        if (tts != null || initRequested) return
+        initRequested = true
+        runCatching {
+            tts = TextToSpeech(appContext, this)
+        }.onFailure {
+            initRequested = false
+            ready = false
+            _ttsReady.value = false
+        }
+    }
+
     override fun onInit(status: Int) {
         ready = status == TextToSpeech.SUCCESS
         _ttsReady.value = ready
         if (ready) {
             refreshLocaleAvailability()
-            applyConfig(currentLocaleTag, currentRate, currentVolume)
+            applyConfig(currentLocaleTag, currentRate, currentVolume, initIfNeeded = false)
         } else {
             _localeStatuses.value = CueLocalizer.supportedLocales.map {
                 SpeechLocaleOption(it, VoicePackAvailability.PACK_NEEDED)
@@ -131,6 +149,7 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun refreshLocaleAvailability() {
+        ensureInitialized()
         if (!ready) return
         val descriptors = queryOfflineVoiceDescriptors()
         _localeStatuses.value = CueLocalizer.supportedLocales.map { supported ->
@@ -144,10 +163,11 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
         applyEffectiveLocale(currentLocaleTag, descriptors)
     }
 
-    fun applyConfig(localeTag: String, rate: Float, volume: Float) {
+    fun applyConfig(localeTag: String, rate: Float, volume: Float, initIfNeeded: Boolean = true) {
         currentLocaleTag = localeTag
         currentRate = rate.coerceIn(0.6f, 1.5f)
         currentVolume = volume.coerceIn(0.1f, 1.0f)
+        if (initIfNeeded) ensureInitialized()
         if (!ready) return
         val descriptors = queryOfflineVoiceDescriptors()
         applyEffectiveLocale(localeTag, descriptors)
@@ -231,7 +251,9 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun speak(message: String, flush: Boolean = false) {
-        if (!ready || message.isBlank()) return
+        if (message.isBlank()) return
+        ensureInitialized()
+        if (!ready) return
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, currentVolume)
         }
@@ -272,6 +294,7 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
             toneGenerator?.release()
             toneGenerator = null
         }
+        initRequested = false
         ready = false
         _ttsReady.value = false
     }

@@ -16,22 +16,53 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# MediaPipe Pose Landmarker (JNI + protobuf reflections)
--keep class com.google.mediapipe.** { *; }
--dontwarn com.google.mediapipe.**
--keep class com.google.protobuf.** { *; }
+# Preserve native JNI methods across libraries (MediaPipe Tasks Vision)
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
 
-# Moshi reflection / KotlinJsonAdapterFactory for custom pose landmarks
--keepattributes Signature,RuntimeVisibleAnnotations,AnnotationDefault,*Annotation*
+# MediaPipe Pose Landmarker (JNI + protobuf reflections + task option builders)
+-keep class com.google.mediapipe.** { *; }
+-keep interface com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+
+# Protobuf (used internally by MediaPipe Tasks Vision)
+-keep class com.google.protobuf.** { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+-keepclassmembers class * extends com.google.protobuf.MessageLite {
+    <fields>;
+}
+-dontwarn com.google.protobuf.**
+
+# Moshi codegen & reflection (custom pose landmarks)
+-keepattributes Signature,RuntimeVisibleAnnotations,AnnotationDefault,*Annotation*,InnerClasses,EnclosingMethod
 -keep class com.example.domain.model.PoseLandmark { *; }
+-keep class com.example.domain.model.PoseLandmarkJsonAdapter { *; }
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class * extends com.squareup.moshi.JsonAdapter {
+    public <init>(com.squareup.moshi.Moshi);
+    public <init>(...);
+}
+-keep class com.squareup.moshi.** { *; }
 -keep class kotlin.Metadata { *; }
+-keepclassmembers class kotlin.Metadata {
+    public <methods>;
+}
 -keepclassmembers class * {
     @com.squareup.moshi.FromJson <methods>;
     @com.squareup.moshi.ToJson <methods>;
+    @com.squareup.moshi.Json <fields>;
 }
+-dontwarn com.squareup.moshi.**
 
-# Room entities and DAOs
+# Room entities, DAOs, and generated database implementations
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.RoomDatabase_Impl { *; }
+-keep class androidx.room.** { *; }
 
+# CameraX / AndroidX safe warnings
+-dontwarn androidx.camera.**

@@ -49,6 +49,8 @@ class PreferencesStore(private val context: Context) {
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
         val ASPECT_RATIO = stringPreferencesKey("aspect_ratio")
         val GESTURE_SHUTTER = booleanPreferencesKey("gesture_shutter_enabled")
+        val ADAPTIVE_PERFORMANCE = booleanPreferencesKey("adaptive_performance_enabled")
+        val LITE_ANALYSIS_RES = booleanPreferencesKey("lite_analysis_resolution")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.posePilotDataStore.data
@@ -78,7 +80,9 @@ class PreferencesStore(private val context: Context) {
             autoThresholdPercent = (p[Keys.AUTO_THRESHOLD] ?: 82).coerceIn(65, 95),
             performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED),
             aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3),
-            gestureShutterEnabled = p[Keys.GESTURE_SHUTTER] ?: false
+            gestureShutterEnabled = p[Keys.GESTURE_SHUTTER] ?: false,
+            adaptivePerformanceEnabled = p[Keys.ADAPTIVE_PERFORMANCE] ?: true,
+            liteAnalysisResolution = p[Keys.LITE_ANALYSIS_RES] ?: false
         )
     }
 
@@ -106,7 +110,9 @@ class PreferencesStore(private val context: Context) {
                 autoThresholdPercent = p[Keys.AUTO_THRESHOLD] ?: 82,
                 performanceMode = enumOrDefault(p[Keys.PERFORMANCE_MODE], PerformanceMode.BALANCED),
                 aspectRatio = enumOrDefault(p[Keys.ASPECT_RATIO], AspectRatioOption.RATIO_4_3),
-                gestureShutterEnabled = p[Keys.GESTURE_SHUTTER] ?: false
+                gestureShutterEnabled = p[Keys.GESTURE_SHUTTER] ?: false,
+                adaptivePerformanceEnabled = p[Keys.ADAPTIVE_PERFORMANCE] ?: true,
+                liteAnalysisResolution = p[Keys.LITE_ANALYSIS_RES] ?: false
             )
             val next = transform(current)
             p[Keys.ONBOARDING_COMPLETED] = next.onboardingCompleted
@@ -131,6 +137,8 @@ class PreferencesStore(private val context: Context) {
             p[Keys.PERFORMANCE_MODE] = next.performanceMode.name
             p[Keys.ASPECT_RATIO] = next.aspectRatio.name
             p[Keys.GESTURE_SHUTTER] = next.gestureShutterEnabled
+            p[Keys.ADAPTIVE_PERFORMANCE] = next.adaptivePerformanceEnabled
+            p[Keys.LITE_ANALYSIS_RES] = next.liteAnalysisResolution
         }
     }
 

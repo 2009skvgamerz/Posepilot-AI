@@ -243,6 +243,17 @@ fun SettingsScreen(
                             .testTag("perf_mode_${mode.name.lowercase()}")
                     )
                 }
+                SwitchRow("Adaptive Speed (Recommended)", prefs.adaptivePerformanceEnabled) { v ->
+                    onUpdatePrefs { it.copy(adaptivePerformanceEnabled = v) }
+                }
+                SwitchRow("Lite Analysis Resolution (320px)", prefs.liteAnalysisResolution) { v ->
+                    onUpdatePrefs { it.copy(liteAnalysisResolution = v) }
+                }
+                Text(
+                    "Automatically lowers AI resolution and frame rate on slower or warm phones to keep the camera preview smooth.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             // VOICE GUIDANCE

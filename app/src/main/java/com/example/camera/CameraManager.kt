@@ -2,7 +2,10 @@ package com.example.camera
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.util.Size
@@ -23,6 +26,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.example.ai.AdaptiveFpsGovernor
+import com.example.ai.BitmapSlotTracker
 import com.example.domain.gallery.BestShotEvaluator
 import com.example.domain.matching.CoordMapper
 import com.example.domain.model.BestShotMetrics
@@ -51,7 +56,8 @@ data class CameraCapabilities(
 
 data class AnalyzedFrame(
     val bitmap: Bitmap,
-    val meanLuminance: Float
+    val meanLuminance: Float,
+    val release: () -> Unit = {}
 )
 
 data class FramePipelineStats(
@@ -60,7 +66,8 @@ data class FramePipelineStats(
     val skippedFrames: Long = 0L,
     val lumaOnlyFrames: Long = 0L,
     val lastProcessTimeMs: Float = 0f,
-    val avgProcessTimeMs: Float = 0f
+    val avgProcessTimeMs: Float = 0f,
+    val bitmapAllocations: Long = 0L
 )
 
 /**
@@ -78,6 +85,9 @@ class CameraManager(private val context: Context) {
 
     // Pre-allocated scratch buffers owned strictly by the single-threaded analysisExecutor.
     private val rotateMatrix = Matrix()
+    private val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val transformCanvas = Canvas()
+    private var rawScratchBitmap: Bitmap? = null
     private var rowDataScratch: ByteArray = ByteArray(0)
     private var rowPixelsScratch: IntArray = IntArray(0)
     private val lumaGridWidth = 64
@@ -85,11 +95,21 @@ class CameraManager(private val context: Context) {
     private val lumaGridScratch = ByteArray(lumaGridWidth * lumaGridHeight)
     private var lastLumaSampleMs: Long = 0L
 
+    // Double-buffered upright bitmap pool guarded by BitmapSlotTracker so a bitmap
+    // currently leased to MediaPipe is never overwritten or recycled early.
+    private val poolLock = Any()
+    private val slotTracker = BitmapSlotTracker(capacity = 2)
+    private val uprightPool = arrayOfNulls<Bitmap>(2)
+
+    @Volatile
+    private var analysisMaxDim: Int = AdaptiveFpsGovernor.STANDARD_ANALYSIS_DIM
+
     // Lightweight frame pipeline telemetry (primitives only — zero per-frame allocations).
     @Volatile private var receivedFrames: Long = 0L
     @Volatile private var analyzedFrames: Long = 0L
     @Volatile private var skippedFrames: Long = 0L
     @Volatile private var lumaOnlyFrames: Long = 0L
+    @Volatile private var bitmapAllocations: Long = 0L
     @Volatile private var lastProcessTimeMs: Float = 0f
     @Volatile private var totalProcessTimeMs: Double = 0.0
     @Volatile private var measuredFrameCount: Long = 0L
@@ -102,6 +122,10 @@ class CameraManager(private val context: Context) {
     var latestMeanLuminance: Float = 128f
         private set
 
+    fun updateAnalysisMaxDim(maxDim: Int) {
+        analysisMaxDim = maxDim.coerceIn(AdaptiveFpsGovernor.LITE_ANALYSIS_DIM, AdaptiveFpsGovernor.STANDARD_ANALYSIS_DIM)
+    }
+
     fun getPipelineStats(): FramePipelineStats {
         val count = measuredFrameCount
         return FramePipelineStats(
@@ -110,7 +134,8 @@ class CameraManager(private val context: Context) {
             skippedFrames = skippedFrames,
             lumaOnlyFrames = lumaOnlyFrames,
             lastProcessTimeMs = lastProcessTimeMs,
-            avgProcessTimeMs = if (count > 0L) (totalProcessTimeMs / count).toFloat() else 0f
+            avgProcessTimeMs = if (count > 0L) (totalProcessTimeMs / count).toFloat() else 0f,
+            bitmapAllocations = bitmapAllocations
         )
     }
 
@@ -124,7 +149,8 @@ class CameraManager(private val context: Context) {
         onCapabilities: (CameraCapabilities) -> Unit,
         onFrameAnalyzed: (AnalyzedFrame) -> Boolean,
         onLuminanceUpdated: (Float) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        useLiteAnalysis: Boolean = false
     ) {
         isReleased.set(false)
         val future = ProcessCameraProvider.getInstance(context)
@@ -144,25 +170,38 @@ class CameraManager(private val context: Context) {
                     else -> error("No compatible camera was found on this device.")
                 }
 
-                // Prefer native 4:3 sensor aspect ratio for maximum photographic quality.
+                // Prefer native 4:3 sensor aspect ratio for maximum captured photo quality.
                 val photoResolutionSelector = ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                     .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                     .build()
 
-                // Keep analysis lightweight (~480x640) for fast, cool AI inference and low memory.
+                // Cap Preview resolution separately so budget phones configure Camera2 faster
+                // and avoid allocating multi-megapixel preview buffers they cannot display.
+                val previewResolutionSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(1440, 1080),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+
+                // Keep analysis lightweight (~480x640 standard, ~320x240 lite) for fast, cool AI inference.
+                val targetAnalysisSize = if (useLiteAnalysis) Size(320, 240) else Size(640, 480)
                 val analysisResolutionSelector = ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            Size(640, 480),
+                            targetAnalysisSize,
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                         )
                     )
                     .build()
 
                 val preview = Preview.Builder()
-                    .setResolutionSelector(photoResolutionSelector)
+                    .setResolutionSelector(previewResolutionSelector)
                     .build()
                     .also { it.surfaceProvider = previewView.surfaceProvider }
 
@@ -326,30 +365,28 @@ class CameraManager(private val context: Context) {
     }
 
     /**
-     * Converts RGBA_8888 ImageProxy to an ARGB_8888 Bitmap safely in pure Kotlin/Java
+     * Copies an RGBA_8888 ImageProxy into [target] bitmap safely in pure Kotlin/Java
      * (handling arbitrary rowStride padding without relying on native YUV converter libs).
      * Reuses single-thread scratch arrays to avoid per-frame GC churn.
      */
-    private fun rgbaProxyToBitmap(proxy: ImageProxy): Bitmap? {
-        val plane = proxy.planes.firstOrNull() ?: return null
+    private fun copyRgbaProxyIntoBitmap(proxy: ImageProxy, target: Bitmap): Boolean {
+        val plane = proxy.planes.firstOrNull() ?: return false
         val buffer = plane.buffer.duplicate()
         buffer.rewind()
 
         val width = proxy.width
         val height = proxy.height
-        if (width <= 0 || height <= 0) return null
+        if (width <= 0 || height <= 0 || target.isRecycled || target.width != width || target.height != height) {
+            return false
+        }
 
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
-        if (pixelStride <= 0 || rowStride < width * pixelStride) return null
+        if (pixelStride <= 0 || rowStride < width * pixelStride) return false
 
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         if (rowStride == width * pixelStride && pixelStride == 4) {
-            if (buffer.remaining() < width * height * 4) {
-                bitmap.recycle()
-                return null
-            }
-            bitmap.copyPixelsFromBuffer(buffer)
+            if (buffer.remaining() < width * height * 4) return false
+            target.copyPixelsFromBuffer(buffer)
         } else {
             if (rowDataScratch.size < rowStride) {
                 rowDataScratch = ByteArray(rowStride)
@@ -374,10 +411,57 @@ class CameraManager(private val context: Context) {
                     }
                     src += pixelStride
                 }
-                bitmap.setPixels(pixels, 0, width, 0, y, width, 1)
+                target.setPixels(pixels, 0, width, 0, y, width, 1)
             }
         }
-        return bitmap
+        return true
+    }
+
+    private fun ensureRawScratchBitmap(width: Int, height: Int): Bitmap {
+        val current = rawScratchBitmap
+        if (current != null && !current.isRecycled && current.width == width && current.height == height) {
+            return current
+        }
+        if (current != null && !current.isRecycled) {
+            current.recycle()
+        }
+        bitmapAllocations++
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            rawScratchBitmap = it
+        }
+    }
+
+    private fun acquireUprightBuffer(width: Int, height: Int): Pair<Int, Bitmap>? {
+        val slot = slotTracker.acquire()
+        if (slot < 0) return null
+        val bitmap = synchronized(poolLock) {
+            val existing = uprightPool[slot]
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                existing
+            } else {
+                if (existing != null && !existing.isRecycled) {
+                    existing.recycle()
+                }
+                bitmapAllocations++
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                    uprightPool[slot] = it
+                }
+            }
+        }
+        return slot to bitmap
+    }
+
+    private fun releaseUprightSlot(slot: Int) {
+        val shouldRecycle = slotTracker.release(slot)
+        if (shouldRecycle) {
+            synchronized(poolLock) {
+                val bmp = uprightPool[slot]
+                uprightPool[slot] = null
+                if (bmp != null && !bmp.isRecycled) {
+                    bmp.recycle()
+                }
+            }
+        }
     }
 
     /**
@@ -464,41 +548,69 @@ class CameraManager(private val context: Context) {
                 return
             }
 
-            val rawBitmap = rgbaProxyToBitmap(proxy) ?: return
-            val rotation = proxy.imageInfo.rotationDegrees
+            val srcW = proxy.width
+            val srcH = proxy.height
+            if (srcW <= 0 || srcH <= 0) return
 
-            // Cap analysis bitmap at max 480px so MediaPipe inference stays fast & safe on emulators/budget phones.
-            val maxDim = 480
-            val scale = if (rawBitmap.width > maxDim || rawBitmap.height > maxDim) {
-                maxDim.toFloat() / maxOf(rawBitmap.width, rawBitmap.height).toFloat()
+            val rotation = proxy.imageInfo.rotationDegrees
+            val maxDim = analysisMaxDim
+            val scale = if (srcW > maxDim || srcH > maxDim) {
+                maxDim.toFloat() / maxOf(srcW, srcH).toFloat()
             } else 1f
 
-            val upright = if (rotation != 0 || scale < 1f) {
-                rotateMatrix.reset()
-                if (scale < 1f) rotateMatrix.postScale(scale, scale)
-                if (rotation != 0) rotateMatrix.postRotate(rotation.toFloat())
-                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, rotateMatrix, true).also {
-                    if (it !== rawBitmap) rawBitmap.recycle()
-                }
-            } else {
-                rawBitmap
-            }
+            val scaledW = (srcW * scale).toInt().coerceAtLeast(1)
+            val scaledH = (srcH * scale).toInt().coerceAtLeast(1)
+            val swapsAxes = rotation == 90 || rotation == 270
+            val outW = if (swapsAxes) scaledH else scaledW
+            val outH = if (swapsAxes) scaledW else scaledH
 
-            if (isReleased.get()) {
-                if (!upright.isRecycled) upright.recycle()
+            val leased = acquireUprightBuffer(outW, outH) ?: run {
+                skippedFrames++
                 return
             }
+            val slot = leased.first
+            val upright = leased.second
+            var handedOff = false
+            try {
+                if (rotation == 0 && scale >= 1f) {
+                    // Single-buffer zero-copy path when frame is already upright and within target size.
+                    if (!copyRgbaProxyIntoBitmap(proxy, upright)) {
+                        return
+                    }
+                } else {
+                    val rawScratch = ensureRawScratchBitmap(srcW, srcH)
+                    if (!copyRgbaProxyIntoBitmap(proxy, rawScratch)) {
+                        return
+                    }
+                    rotateMatrix.reset()
+                    rotateMatrix.postTranslate(-srcW * 0.5f, -srcH * 0.5f)
+                    if (scale < 1f) rotateMatrix.postScale(scale, scale)
+                    if (rotation != 0) rotateMatrix.postRotate(rotation.toFloat())
+                    rotateMatrix.postTranslate(outW * 0.5f, outH * 0.5f)
 
-            analyzedFrames++
-            val acceptedByDetector = onFrameAnalyzed(
-                AnalyzedFrame(
-                    bitmap = upright,
-                    meanLuminance = meanLuma
+                    transformCanvas.setBitmap(upright)
+                    transformCanvas.drawColor(Color.BLACK)
+                    transformCanvas.drawBitmap(rawScratch, rotateMatrix, drawPaint)
+                    transformCanvas.setBitmap(null)
+                }
+
+                if (isReleased.get()) {
+                    return
+                }
+
+                analyzedFrames++
+                handedOff = onFrameAnalyzed(
+                    AnalyzedFrame(
+                        bitmap = upright,
+                        meanLuminance = meanLuma,
+                        release = { releaseUprightSlot(slot) }
+                    )
                 )
-            )
-            // Safe to recycle ONLY when MediaPipe did not retain the bitmap reference.
-            if (!acceptedByDetector && !upright.isRecycled) {
-                upright.recycle()
+            } finally {
+                // Return slot immediately ONLY if MediaPipe did not retain the bitmap reference.
+                if (!handedOff) {
+                    releaseUprightSlot(slot)
+                }
             }
         } catch (_: Throwable) {
             // Skip malformed frame safely without crashing the preview pipeline.
@@ -520,8 +632,30 @@ class CameraManager(private val context: Context) {
         activeCamera = null
         imageCapture = null
         // Use graceful shutdown() instead of shutdownNow() so native JNI calls never get interrupted mid-flight.
-        analysisExecutor?.shutdown()
+        val executor = analysisExecutor
         analysisExecutor = null
+        if (executor != null && !executor.isShutdown) {
+            runCatching {
+                executor.execute {
+                    val raw = rawScratchBitmap
+                    rawScratchBitmap = null
+                    if (raw != null && !raw.isRecycled) raw.recycle()
+                }
+            }
+            executor.shutdown()
+        }
+
+        // Recycle only idle pool slots now; any in-flight slot recycles safely in releaseUprightSlot().
+        val recycleNow = slotTracker.requestRetireAll()
+        synchronized(poolLock) {
+            for (slot in recycleNow) {
+                val bmp = uprightPool[slot]
+                uprightPool[slot] = null
+                if (bmp != null && !bmp.isRecycled) {
+                    bmp.recycle()
+                }
+            }
+        }
     }
 
     private companion object {

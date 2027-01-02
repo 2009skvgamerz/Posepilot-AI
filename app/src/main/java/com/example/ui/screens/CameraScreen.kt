@@ -123,6 +123,7 @@ import com.example.domain.model.CameraMode
 import com.example.domain.model.ModelStatus
 import com.example.domain.model.OverlayStyle
 import com.example.domain.model.OverlayTransform
+import com.example.domain.model.PerformanceMode
 import com.example.domain.model.PoseDefinition
 import com.example.domain.model.PoseLandmark
 import com.example.domain.photography.GroupFramingEvaluator
@@ -319,7 +320,8 @@ fun CameraScreen(
         }
     }
 
-    LaunchedEffect(state.useFrontCamera, prefs.imageQuality, hasCameraPermission, bindAttempt) {
+    val useLiteAnalysis = prefs.liteAnalysisResolution || prefs.performanceMode == PerformanceMode.BATTERY_SAVER
+    LaunchedEffect(state.useFrontCamera, prefs.imageQuality, useLiteAnalysis, hasCameraPermission, bindAttempt) {
         if (!hasCameraPermission) return@LaunchedEffect
         viewModel.onCameraBindStarting()
         viewModel.cameraManager.bind(
@@ -332,7 +334,8 @@ fun CameraScreen(
             onCapabilities = viewModel::setCapabilities,
             onFrameAnalyzed = viewModel::onFrameAnalyzed,
             onLuminanceUpdated = viewModel::onLuminanceUpdated,
-            onError = viewModel::onCameraBindFailed
+            onError = viewModel::onCameraBindFailed,
+            useLiteAnalysis = useLiteAnalysis
         )
     }
 
@@ -666,6 +669,22 @@ fun CameraScreen(
                         text = thermalText,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.Black,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            } else if (state.isLiteSpeedActive && state.modelStatus is ModelStatus.Ready) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .testTag("camera_lite_speed_pill")
+                ) {
+                    Text(
+                        text = "Lite speed • ${state.effectiveTargetFps} fps",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
